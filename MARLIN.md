@@ -17,9 +17,9 @@ GRBL остаётся режимом по умолчанию и работает
 
 | Действие Candle | Команда Marlin |
 | --- | --- |
-| Home button | `G28 X Y` (XY only; never moves Z) |
+| Home button / MCP `motion_control home` | `G28 X Y` (XY only; never moves Z) |
 | Пошаговый jog | `G21`, `G91`, короткий `G0`, затем `G90` |
-| Stop jog / Hold | `M410` (quickstop) |
+| Stop jog / Hold / MCP `motion_control hold` | `M410` (quickstop) |
 | Reset | `M112` (аварийный стоп) |
 | Опрос координат | `M114` |
 

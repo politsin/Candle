@@ -20,6 +20,7 @@ SerialPortConnection::SerialPortConnection(const QString &portName, const int ba
 
 void SerialPortConnection::connect()
 { 
+    if (m_serialPort.portName().trimmed().isEmpty()) return;
     if (!m_serialPort.isOpen() && m_serialPort.open(QIODevice::ReadWrite))
     {
         m_serialPort.setDataTerminalReady(true);

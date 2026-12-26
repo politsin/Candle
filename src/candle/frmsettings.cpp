@@ -73,6 +73,7 @@ frmSettings::frmSettings(QWidget *parent) :
     auto protocolLayout = new QHBoxLayout();
     auto protocolLabel = new QLabel(tr("Firmware protocol:"), this);
     m_protocol = new QComboBox(this);
+    m_protocol->setObjectName("cboFirmwareProtocol");
     m_protocol->addItem("GRBL", ProtocolGrbl);
     m_protocol->addItem("Marlin", ProtocolMarlin);
     protocolLayout->addWidget(protocolLabel);

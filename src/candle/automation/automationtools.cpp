@@ -808,9 +808,17 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
         }
 
         if (m_main->m_marlinProtocol) {
-            if (action == "home")
-                runGcode({"G28"}, 3000, done);
-            else if (action == "reset") {
+            if (action == "home") {
+                if (m_main->m_senderState != frmMain::SenderStopped) {
+                    done(textContent("Stop the job before homing."), true);
+                    return;
+                }
+                m_main->m_homing = true;
+                runGcode({"G28 X Y"}, 3000, done);
+            } else if (action == "hold") {
+                m_main->on_cmdHold_clicked(true);
+                done(textContent("Quick stop sent."), false);
+            } else if (action == "reset") {
                 m_main->on_cmdReset_clicked();
                 done(textContent("Reset sent."), false);
             } else
@@ -1245,6 +1253,10 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             return;
         }
 
+        if (name.startsWith("cmdWorkCoordinateG")) {
+            done(textContent("Use ui_click to select a work coordinate system."), true);
+            return;
+        }
         if (!m_allowMotion && (name.startsWith("slbSpindle") || name == "slbFeedOverride" || name == "slbRapidOverride")) {
             done(textContent("Changing this control requires --mcp-allow-motion."), true);
             return;

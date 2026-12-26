@@ -291,6 +291,7 @@ void frmMain::initUi()
     m_connectionBanner->setObjectName("connectionBanner");
     m_connectionBanner->setStyleSheet("QLabel { font-weight: normal; padding: 0; }");
     m_connectionRefreshButton = new QToolButton(ui->grpState);
+    m_connectionRefreshButton->setObjectName("cmdConnectionRefresh");
     m_connectionRefreshButton->setText("↻");
     m_connectionRefreshButton->setToolTip(tr("Reconnect or update controller state"));
     connect(m_connectionRefreshButton, &QToolButton::clicked, this, [this] {
@@ -348,6 +349,7 @@ void frmMain::initUi()
     const auto addMotorDisableButton = [this, motorsLayout](const QString &label, const QString &command,
         int row, int column, int columnSpan = 1) {
         auto *button = new QPushButton(label, motorsLayout->parentWidget());
+        button->setObjectName("cmdDisableMotor" + label);
         button->setProperty("gcode", command);
         button->setMinimumHeight(ui->cmdFileOpen->sizeHint().height());
         button->setToolTip(tr("Disable %1 motor").arg(label));
@@ -376,6 +378,7 @@ void frmMain::initUi()
     for (int column = 0; column < 3; ++column) coordinatesLayout->setColumnStretch(column, 1);
     for (int coordinate = 54; coordinate <= 59; ++coordinate) {
         auto *button = new QPushButton(QString("G%1").arg(coordinate), coordinatesGroup);
+        button->setObjectName(QString("cmdWorkCoordinateG%1").arg(coordinate));
         button->setProperty("coordinate", coordinate);
         button->setCheckable(true);
         button->setToolTip(tr("Select GRBL work coordinate G%1").arg(coordinate));
@@ -385,6 +388,7 @@ void frmMain::initUi()
     }
     const auto addZeroButton = [this, coordinatesLayout, coordinatesGroup](const QString &label, const QString &axes, int column, int span = 1) {
         auto *button = new QPushButton(label, coordinatesGroup);
+        button->setObjectName("cmdWorkZero" + QString(label).remove("=0"));
         button->setProperty("axes", axes);
         button->setToolTip(tr("Set the current GRBL work coordinate %1 to zero").arg(axes));
         coordinatesLayout->addWidget(button, 1, column, 1, span);
@@ -406,6 +410,9 @@ void frmMain::initUi()
     auto *stopButton = new QPushButton(tr("STOP"), emergencyWidget);
     auto *recoverButton = new QPushButton(tr("RESET"), emergencyWidget);
     auto *killButton = new QPushButton(tr("KILL"), emergencyWidget);
+    stopButton->setObjectName("cmdEmergencyStop");
+    recoverButton->setObjectName("cmdEmergencyRecover");
+    killButton->setObjectName("cmdEmergencyKill");
     stopButton->setMinimumHeight(3 * ui->cmdFileOpen->sizeHint().height());
     QFont stopFont = stopButton->font();
     stopFont.setPointSize(qMax(1, stopFont.pointSize() * 2));
@@ -422,13 +429,15 @@ void frmMain::initUi()
     emergencyLayout->setColumnStretch(1, 1);
     connect(stopButton, &QPushButton::clicked, this, [this] {
         if (!m_currentConnection || !m_currentConnection->isConnected()) return;
-        m_currentConnection->send(m_marlinProtocol ? "M410" : "!");
+        if (m_marlinProtocol) m_currentConnection->send(QStringLiteral("M410"));
+        else m_currentConnection->send("!");
         m_commands.clear(); m_queue.clear(); setSenderState(SenderStopped);
         ui->txtStatus->setText(tr("Recoverable stop sent"));
     });
     connect(recoverButton, &QPushButton::clicked, this, [this] {
         if (!m_currentConnection || !m_currentConnection->isConnected()) return;
-        m_currentConnection->send(m_marlinProtocol ? "M999" : "~");
+        if (m_marlinProtocol) m_currentConnection->send(QStringLiteral("M999"));
+        else m_currentConnection->send("~");
         ui->txtStatus->setText(tr("Recovery command sent"));
     });
     connect(killButton, &QPushButton::clicked, this, &frmMain::on_cmdReset_clicked);
@@ -442,6 +451,7 @@ void frmMain::initUi()
     m_userCommandsLayout->setVerticalSpacing(4);
     for (int column = 0; column < 3; ++column) m_userCommandsLayout->setColumnStretch(column, 1);
     m_userCommandsConfigureButton = new QPushButton(tr("Configure…"), m_userCommandsGroup);
+    m_userCommandsConfigureButton->setObjectName("cmdConfigureUserCommands");
     m_userCommandsConfigureButton->setToolTip(tr("Configure user commands, labels and icons"));
     connect(m_userCommandsConfigureButton, &QPushButton::clicked,
         this, &frmMain::onUserCommandsConfigureClicked);
@@ -533,6 +543,9 @@ void frmMain::createNativeCameraSettings()
     m_cameraSettingsDevice = new QComboBox(box);
     auto *refresh = new QPushButton(tr("Refresh"), box);
     m_cameraSettingsMirror = new QCheckBox(tr("Mirror horizontally"), box);
+    m_cameraSettingsDevice->setObjectName("cboCameraDevice");
+    m_cameraSettingsMirror->setObjectName("chkCameraMirror");
+    refresh->setObjectName("cmdCameraRefresh");
     layout->addWidget(deviceLabel, 0, 0);
     layout->addWidget(m_cameraSettingsDevice, 0, 1);
     layout->addWidget(refresh, 0, 2);
@@ -1282,7 +1295,7 @@ void frmMain::on_cmdFilePause_clicked(bool checked)
             // M410 must bypass Candle's normal sender queue. A quick-stop
             // invalidates the queued motion sequence, so this is a safe stop,
             // not a resumable GRBL feed hold.
-            m_currentConnection->send("M410");
+            m_currentConnection->send(QStringLiteral("M410"));
             m_commands.clear();
             m_queue.clear();
             setSenderState(SenderStopped);
@@ -1313,8 +1326,8 @@ void frmMain::on_cmdFileAbort_clicked()
     ui->cmdFileAbort->setEnabled(false);
 
     if (m_marlinProtocol) {
-        m_currentConnection->send("M410");
-        m_currentConnection->send("M5");
+        m_currentConnection->send(QStringLiteral("M410"));
+        m_currentConnection->send(QStringLiteral("M5"));
         m_commands.clear();
         m_queue.clear();
         setSenderState(SenderStopped);
@@ -1418,7 +1431,7 @@ void frmMain::on_cmdReset_clicked()
     if (m_marlinProtocol) {
         // Marlin has no GRBL soft reset. M112 is deliberately an emergency
         // stop; recovery requires the controller's normal reset procedure.
-        m_currentConnection->send("M112");
+        m_currentConnection->send(QStringLiteral("M112"));
         m_commands.clear();
         m_queue.clear();
         setSenderState(SenderStopped);
@@ -1439,7 +1452,7 @@ void frmMain::on_cmdHold_clicked(bool checked)
 {
     if (m_marlinProtocol) {
         if (checked) {
-            m_currentConnection->send("M410");
+            m_currentConnection->send(QStringLiteral("M410"));
             QSignalBlocker blocker(ui->cmdHold);
             ui->cmdHold->setChecked(false);
         }
@@ -2226,7 +2239,7 @@ void frmMain::on_cmdStop_clicked()
 {
     m_jogVector = QVector4D(0, 0, 0, 0);
     m_queue.clear();
-    if (m_marlinProtocol) m_currentConnection->send("M410");
+    if (m_marlinProtocol) m_currentConnection->send(QStringLiteral("M410"));
     else m_currentConnection->send("\x85");
 }
 
@@ -3071,7 +3084,7 @@ void frmMain::onConnectionDataReceived(QString data)
                             holding = true;         // Hold transmit while messagebox is visible
                             response.clear();
 
-                            if (m_marlinProtocol) m_currentConnection->send("M410");
+                            if (m_marlinProtocol) m_currentConnection->send(QStringLiteral("M410"));
                             else m_currentConnection->send("!");
                             m_senderErrorBox->checkBox()->setChecked(false);
                             qApp->beep();
@@ -3240,6 +3253,7 @@ void frmMain::onConnectionErrorOccurred(QString error)
 
 void frmMain::onConnectionConnected()
 {
+    m_resetCompleted = false;
     ui->txtStatus->setText(tr("Port opened"));
     ui->txtStatus->setStyleSheet(QString("background-color: palette(button); color: palette(text);"));
 
@@ -3348,7 +3362,7 @@ void frmMain::onTimerConnection()
     {
         m_currentConnection->connect();
     }
-    else if (!m_homing/* && !m_reseting*/ && !ui->cmdHold->isChecked() && m_queue.length() == 0)
+    else if (m_resetCompleted && !m_homing && !ui->cmdHold->isChecked() && m_queue.isEmpty())
     {
         if (m_marlinProtocol) return;
         if (m_updateSpindleSpeed) {
@@ -4156,6 +4170,7 @@ void frmMain::rebuildUserCommands()
         button->setMinimumWidth(0);
         button->setMinimumHeight(56);
         button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        button->setObjectName(QString("cmdUserCommand%1").arg(index + 1));
         button->setProperty("gcode", code);
         button->setToolTip(QString("%1\n%2").arg(label, code));
         connect(button, &QToolButton::clicked, this, &frmMain::onUserCommandClicked);
@@ -5609,7 +5624,8 @@ void frmMain::grblReset()
     m_reseting = true;
     m_homing = false;
     m_resetCompleted = false;
-    m_updateSpindleSpeed = true;
+    // Read the controller's state after reset without writing a saved speed.
+    m_updateSpindleSpeed = false;
     m_statusReceived = true;
 
     // Drop all remaining commands in buffer
