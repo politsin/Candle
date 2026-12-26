@@ -2,7 +2,7 @@
 
 // Minimal MCP (Model Context Protocol) server over the Streamable HTTP
 // transport: JSON-RPC 2.0 served at POST /mcp on 127.0.0.1 only.
-// Enabled by the --mcp command line flag; see main.cpp.
+// Enabled in Connection settings or with the --mcp command line flag.
 
 #ifndef AUTOMATIONSERVER_H
 #define AUTOMATIONSERVER_H
@@ -22,11 +22,13 @@ class AutomationServer : public QObject
     Q_OBJECT
 
 public:
-    explicit AutomationServer(frmMain *mainWindow, quint16 port, bool allowMotion,
+    explicit AutomationServer(frmMain *mainWindow, quint16 port,
         QObject *parent = nullptr);
 
     bool start();
-    quint16 port() const;
+    void stop();
+    void setAllowMotion(bool enabled);
+    quint16 port() const { return m_port; }
 
 private slots:
     void onNewConnection();
@@ -51,7 +53,6 @@ private:
     QHash<QTcpSocket*, QByteArray> m_buffers;
     QByteArray m_sessionId;
     quint16 m_port;
-    bool m_allowMotion;
     bool m_callInFlight;
 };
 

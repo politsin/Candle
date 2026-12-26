@@ -24,6 +24,9 @@ class AutomationTools : public QObject
 public:
     AutomationTools(frmMain *mainWindow, bool allowMotion, QObject *parent = nullptr);
 
+    bool allowMotion() const { return m_allowMotion; }
+    void setAllowMotion(bool enabled) { m_allowMotion = enabled; }
+
     // Tool descriptors for MCP tools/list.
     QJsonArray toolList() const;
 

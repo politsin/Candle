@@ -143,6 +143,9 @@ public:
     void setAcceleration(int acceleration);
     int queryStateTime();
     void setQueryStateTime(int queryStateTime);
+    bool mcpEnabled() const;
+    bool mcpAllowMotion() const;
+    void setMcpSettings(quint16 port, bool enabled, bool allowMotion);
     bool duplicateOk() const;
     void setDuplicateOk(bool enabled);
     bool resetOnConnection();

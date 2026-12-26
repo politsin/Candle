@@ -19,7 +19,6 @@
 #include "logging/fileloghandler.h"
 #include "versionconfig.h"
 
-#include "automation/automationserver.h"
 
 #include "frmmain.h"
 
@@ -131,10 +130,9 @@ int main(int argc, char *argv[])
     if (!headless)
         w.show();
 
-    if (mcpPort) {
-        AutomationServer *mcp = new AutomationServer(&w, mcpPort, commandLine.isSet("mcp-allow-motion"), &w);
-        mcp->start();
-    }
+    const bool mcpEnabled = mcpPort || set.value("General/mcpEnabled", false).toBool();
+    w.configureMcp(mcpPort ? mcpPort : 8765, mcpEnabled,
+        mcpPort && commandLine.isSet("mcp-allow-motion"));
 
     return a.exec();
 }

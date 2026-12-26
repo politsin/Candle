@@ -90,7 +90,7 @@ QGroupBox {
             <number>0</number>
            </property>
            <widget class="QWidget" name="pageConnection">
-            <layout class="QVBoxLayout" name="verticalLayout_11" stretch="0,1">
+            <layout class="QVBoxLayout" name="verticalLayout_11" stretch="0,0,1">
              <property name="leftMargin">
               <number>0</number>
              </property>
@@ -458,6 +458,29 @@ QGroupBox {
                  <widget class="QCheckBox" name="chkResetOnConnection">
                   <property name="text">
                    <string>Reset machine on connection</string>
+                  </property>
+                 </widget>
+                </item>
+               </layout>
+              </widget>
+             </item>
+             <item>
+              <widget class="QGroupBox" name="grpMcp">
+               <property name="title">
+                <string notr="true">MCP</string>
+               </property>
+               <layout class="QVBoxLayout" name="layoutMcp">
+                <item>
+                 <widget class="QCheckBox" name="chkMcpEnabled">
+                  <property name="text">
+                   <string>Enable local MCP server</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QCheckBox" name="chkMcpAllowMotion">
+                  <property name="text">
+                   <string>Allow machine control via MCP for this session</string>
                   </property>
                  </widget>
                 </item>

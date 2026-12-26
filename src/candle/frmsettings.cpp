@@ -87,6 +87,12 @@ frmSettings::frmSettings(QWidget *parent) :
     connect(ui->radConnectionTelnet, &QRadioButton::toggled, this, updateDuplicateOk);
     updateDuplicateOk();
 
+    ui->chkMcpAllowMotion->setEnabled(false);
+    connect(ui->chkMcpEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+        ui->chkMcpAllowMotion->setEnabled(enabled);
+        if (!enabled) ui->chkMcpAllowMotion->setChecked(false);
+    });
+
     this->setLocale(QLocale::C);
     m_intValidator.setBottom(1);
     m_intValidator.setTop(999);
@@ -433,6 +439,23 @@ int frmSettings::queryStateTime()
 void frmSettings::setQueryStateTime(int queryStateTime)
 {
     ui->txtQueryStateTime->setValue(queryStateTime);
+}
+
+bool frmSettings::mcpEnabled() const
+{
+    return ui->chkMcpEnabled->isChecked();
+}
+
+bool frmSettings::mcpAllowMotion() const
+{
+    return mcpEnabled() && ui->chkMcpAllowMotion->isChecked();
+}
+
+void frmSettings::setMcpSettings(quint16 port, bool enabled, bool allowMotion)
+{
+    ui->grpMcp->setTitle(QStringLiteral("MCP · http://127.0.0.1:%1/mcp").arg(port));
+    ui->chkMcpEnabled->setChecked(enabled);
+    ui->chkMcpAllowMotion->setChecked(enabled && allowMotion);
 }
 
 bool frmSettings::duplicateOk() const

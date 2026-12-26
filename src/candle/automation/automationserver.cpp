@@ -19,21 +19,22 @@
 static const char *const kProtocolVersions[] = { "2025-06-18", "2025-03-26", "2024-11-05" };
 static const char *const kCurrentProtocolVersion = "2025-06-18";
 
-AutomationServer::AutomationServer(frmMain *mainWindow, quint16 port, bool allowMotion,
+AutomationServer::AutomationServer(frmMain *mainWindow, quint16 port,
     QObject *parent) :
     QObject(parent),
     m_main(mainWindow),
     m_server(this),
-    m_allowMotion(allowMotion),
     m_callInFlight(false)
 {
-    m_tools = new AutomationTools(mainWindow, allowMotion, this);
+    m_tools = new AutomationTools(mainWindow, false, this);
     m_server.setMaxPendingConnections(16);
+    connect(&m_server, &QTcpServer::newConnection, this, &AutomationServer::onNewConnection);
     m_port = port;
 }
 
 bool AutomationServer::start()
 {
+    if (m_server.isListening()) return true;
     if (!m_server.listen(QHostAddress::LocalHost, m_port)) {
         qWarning() << "Candle MCP: cannot listen on 127.0.0.1:" << m_port
             << m_server.errorString();
@@ -41,13 +42,19 @@ bool AutomationServer::start()
     }
 
     qInfo() << "Candle MCP server listening on http://127.0.0.1:" << m_port << "/mcp";
-    connect(&m_server, &QTcpServer::newConnection, this, &AutomationServer::onNewConnection);
     return true;
 }
 
-quint16 AutomationServer::port() const
+void AutomationServer::stop()
 {
-    return m_server.serverPort();
+    m_tools->setAllowMotion(false);
+    m_server.close();
+    for (auto *socket : m_buffers.keys()) socket->abort();
+}
+
+void AutomationServer::setAllowMotion(bool enabled)
+{
+    m_tools->setAllowMotion(enabled && m_server.isListening());
 }
 
 QByteArray AutomationServer::reason(int code)
@@ -138,7 +145,7 @@ void AutomationServer::handleRequest(QTcpSocket *socket, const QByteArray &head,
         info["app"] = APP_NAME;
         info["version"] = APP_VERSION;
         info["pid"] = static_cast<qint64>(QCoreApplication::applicationPid());
-        info["allowMotion"] = m_allowMotion;
+        info["allowMotion"] = m_tools->allowMotion();
         info["mcp"] = QString("http://127.0.0.1:%1/mcp").arg(port());
         respond(socket, 200, "application/json",
             QJsonDocument(info).toJson(QJsonDocument::Compact));

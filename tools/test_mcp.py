@@ -109,6 +109,10 @@ def check(executable, server, directory, connection):
     ])
     try:
         wait_for(lambda: status()["ok"])
+        for setting in ("chkMcpEnabled", "chkMcpAllowMotion"):
+            assert tool_data("ui_tree", root=setting)["checked"]
+            assert call("ui_set", objectName=setting, value=False)["isError"]
+            assert tool_data("ui_tree", root=setting)["checked"]
         assert request(base + "connect", {"protocol": "grbl", **connection})["ok"]
         wait_for(lambda: status()["ready"] and status()["device_state"] == "Idle")
         config = status()["connection_config"]

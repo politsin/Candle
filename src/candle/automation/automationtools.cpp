@@ -285,7 +285,7 @@ QJsonObject AutomationTools::programSummaryObject() const
 QJsonArray AutomationTools::toolList() const
 {
     static const char *const motionWarning =
-        " Requires the app to be started with --mcp-allow-motion.";
+        " Requires machine control in Settings > Connection > MCP.";
 
     QJsonArray tools;
 
@@ -458,7 +458,7 @@ QJsonArray AutomationTools::toolList() const
         props["text"] = text;
         tools.append(toolDesc("ui_click",
             "Click a button/checkbox or trigger an action by objectName, or a dialog button "
-            "by text (dialogs only). Motion-related targets require --mcp-allow-motion.", props));
+            "by text (dialogs only). Motion-related targets require MCP machine control.", props));
     }
     {
         QJsonObject props;
@@ -508,7 +508,7 @@ QJsonArray AutomationTools::toolList() const
         name["description"] = "objectName of the QAction.";
         props["objectName"] = name;
         tools.append(toolDesc("action_trigger",
-            "Trigger a QAction by objectName. Motion-related actions require --mcp-allow-motion.",
+            "Trigger a QAction by objectName. Motion-related actions require MCP machine control.",
             props, QStringList() << "objectName"));
     }
     {
@@ -548,11 +548,17 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
     static const QStringList safeWidgets = {
         "cmdTop", "cmdFront", "cmdLeft", "cmdIsometric", "cmdFit", "cmdPerspective", "cmdClearConsole"
     };
-    static const QStringList safeActionPrefixes = { "actView", "actHelp", "actJog" };
+    static const QStringList safeActionPrefixes = { "actView", "actHelp" };
+
+    // A remote client must not grant itself permission via generic UI tools.
+    if ((tool == "ui_set" || tool == "ui_click")
+            && args.value("objectName").toString().startsWith("chkMcp")) {
+        done(textContent("MCP permissions can only be changed locally in Settings."), true);
+        return;
+    }
 
     if (motionTools.contains(tool) && !m_allowMotion) {
-        done(textContent("Motion tools are locked. Restart Candle with --mcp-allow-motion "
-            "to enable gcode_send/jog/motion_control/job_control."), true);
+        done(textContent("Machine control is disabled. Enable it in Settings > Connection > MCP."), true);
         return;
     }
 
@@ -1119,7 +1125,7 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             QAbstractButton *hit = nullptr;
             foreach (QWidget *d, openDialogs()) {
                 foreach (QAbstractButton *b, d->findChildren<QAbstractButton*>()) {
-                    if (!b->isVisible() || !b->isEnabled())
+                    if (!b->isVisible() || !b->isEnabled() || b->objectName().startsWith("chkMcp"))
                         continue;
                     QString bt = b->text();
                     bt.remove('&');
@@ -1165,7 +1171,7 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
         bool safe = safeWidgets.contains(target);
         if (!safe && !m_allowMotion) {
             done(textContent(QString("Clicking '%1' could move the machine or start a job. "
-                "Restart Candle with --mcp-allow-motion to allow this.").arg(name)), true);
+                "Enable machine control in Settings > Connection > MCP.").arg(name)), true);
             return;
         }
 
@@ -1217,7 +1223,7 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             return;
         }
         if (!m_allowMotion && (name.startsWith("slbSpindle") || name == "slbFeedOverride" || name == "slbRapidOverride")) {
-            done(textContent("Changing this control requires --mcp-allow-motion."), true);
+            done(textContent("Changing this control requires MCP machine control."), true);
             return;
         }
         QJsonValue value = args.value("value");
@@ -1300,7 +1306,7 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             if (name.startsWith(prefix)) safe = true;
         if (!safe && !m_allowMotion) {
             done(textContent(QString("Triggering '%1' is gated. "
-                "Restart Candle with --mcp-allow-motion to allow this.").arg(name)), true);
+                "Enable machine control in Settings > Connection > MCP.").arg(name)), true);
             return;
         }
         if (!a->isEnabled()) {

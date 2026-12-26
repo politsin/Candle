@@ -72,6 +72,7 @@ class frmMain;
 class frmProgram;
 }
 
+class AutomationServer;
 class QTcpServer;
 class QTcpSocket;
 class QPushButton;
@@ -141,6 +142,7 @@ class frmMain : public QMainWindow
 public:
     explicit frmMain(QWidget *parent = 0);
     ~frmMain();
+    void configureMcp(quint16 port, bool enabled, bool allowMotion);
 
 signals:
     void responseReceived(QString command, int tableIndex, QString response);
@@ -431,6 +433,7 @@ private:
     Connection *m_currentConnection;
     quint64 m_connectionGeneration = 0;
     QTcpServer *m_automationServer;
+    AutomationServer *m_mcpServer = nullptr;
     int m_automationPort;
     QString m_automationInstanceId;
     QDateTime m_automationStartedAt;
@@ -565,6 +568,7 @@ private:
     // Communication
     void grblReset();
     void startAutomationServer();
+    void applyMcpSettings();
     void handleAutomationSocket(QTcpSocket *socket);
     void writeAutomationResponse(QTcpSocket *socket, int statusCode, const QJsonObject &response);
     QJsonObject handleAutomationRequest(const QString &method, const QString &path, const QJsonObject &request);

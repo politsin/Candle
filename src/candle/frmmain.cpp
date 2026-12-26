@@ -1,6 +1,7 @@
 // This file is a part of "Candle" application.
 // Copyright 2015-2026 Hayrullin Denis Ravilevich
 
+#include "automation/automationserver.h"
 #include <QFileDialog>
 #include <QSaveFile>
 #include <algorithm>
@@ -987,6 +988,7 @@ void frmMain::on_actServiceSettings_triggered()
     emit settingsAboutToShow();
 
     if (m_settings->exec()) {
+        applyMcpSettings();
         m_skipConnectionReset = false;
         applySettings();
         emit settingsAccepted();
@@ -5341,6 +5343,27 @@ void frmMain::loadPlugins()
     qInfo(generalLogCategory) << "Legacy QtScript plugins are disabled in this build";
     emit pluginsLoaded();
 #endif
+}
+
+void frmMain::configureMcp(quint16 port, bool enabled, bool allowMotion)
+{
+    m_mcpServer = new AutomationServer(this, port, this);
+    if (enabled && !m_mcpServer->start()) enabled = false;
+    m_mcpServer->setAllowMotion(allowMotion);
+    m_settings->setMcpSettings(port, enabled, allowMotion);
+}
+
+void frmMain::applyMcpSettings()
+{
+    const bool enabled = m_settings->mcpEnabled();
+    if (enabled && !m_mcpServer->start()) {
+        m_settings->setMcpSettings(m_mcpServer->port(), false, false);
+        QMessageBox::warning(this, tr("MCP"), tr("Cannot start the local MCP server on port %1.").arg(m_mcpServer->port()));
+        return;
+    }
+    if (!enabled) m_mcpServer->stop();
+    m_mcpServer->setAllowMotion(m_settings->mcpAllowMotion());
+    QSettings().setValue("General/mcpEnabled", enabled);
 }
 
 void frmMain::startAutomationServer()

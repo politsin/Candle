@@ -131,6 +131,10 @@
 <context>
     <name>frmMain</name>
     <message>
+        <source>Cannot start the local MCP server on port %1.</source>
+        <translation>Не удалось запустить локальный сервер MCP на порту %1.</translation>
+    </message>
+    <message>
         <source>Switch device profile</source>
         <translation>Переключить устройство</translation>
     </message>
@@ -1104,6 +1108,14 @@ Time elapsed: %1</source>
 </context>
 <context>
     <name>frmSettings</name>
+    <message>
+        <source>Enable local MCP server</source>
+        <translation>Включить локальный сервер MCP</translation>
+    </message>
+    <message>
+        <source>Allow machine control via MCP for this session</source>
+        <translation>Разрешить управление станком через MCP до закрытия Candle</translation>
+    </message>
     <message>
         <source>Settings</source>
         <translation>Настройки</translation>
