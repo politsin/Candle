@@ -1079,9 +1079,13 @@ void frmMain::on_actServiceProfilesCreate_triggered()
         return;
     } else {
         storeSettings();
+        const auto snapshot = m_storage.save();
+        if (auto *previous = m_profilesActionGroup->checkedAction())
+            previous->setData(SettingsProfileEntry { previous->text(), snapshot });
 
         auto action = new QAction(profileName, m_profilesActionGroup);
-        action->setData(SettingsProfileEntry { profileName, m_storage.save() });
+        action->setObjectName("actServiceProfile_" + profileName);
+        action->setData(SettingsProfileEntry { profileName, snapshot });
         action->setCheckable(true);
         action->setChecked(true);
 
@@ -1172,6 +1176,7 @@ void frmMain::on_actServiceProfilesImport_triggered()
         // Append new profile
         } else {
             auto action = new QAction(profile.name, m_profilesActionGroup);
+            action->setObjectName("actServiceProfile_" + profile.name);
             action->setData(SettingsProfileEntry { profile.name, profile.settings });
             action->setCheckable(true);
 
@@ -3903,6 +3908,7 @@ void frmMain::onActServiceProfilesSelected(bool checked)
     }
 
     m_currentProfileName = action->text();
+    m_skipConnectionReset = false;
 
     m_storage.restore(profile.settings);
     restoreSettings();
@@ -4735,6 +4741,7 @@ void frmMain::loadProfiles(QSettings &set)
         for (auto it = profiles.cbegin() + 1; it != profiles.cend(); it++) {
             auto settingsProfileEntry = (*it).value<SettingsProfileEntry>();
             auto action = new QAction(settingsProfileEntry.name, m_profilesActionGroup);
+            action->setObjectName("actServiceProfile_" + settingsProfileEntry.name);
             action->setData(settingsProfileEntry);
             action->setCheckable(true);
 
