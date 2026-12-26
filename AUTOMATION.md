@@ -124,7 +124,7 @@ unless marked otherwise.
 | `POST /move` | `{"x":10,"y":20,"z":5,"feed":300}` | Absolute G-code move. Keep coordinates within verified machine limits. |
 | `POST /home` | `{"axes":"XY"}` | Marlin sends `G28 XY`; GRBL sends `$H`. Valid axis forms: `X`, `Y`, `Z`, `XY`, `XYZ`. |
 | `POST /spindle` | `{"enabled":true,"speed":1000}` or `{"enabled":false}` | Send `M3 S...` or `M5`. |
-| `POST /file/open` | `{"path":"C:\\jobs\\part.gcode"}` | Load an existing G-code file; does not run it. |
+| `POST /file/open` | `{"path":"C:\\jobs\\part.gcode"}` | Load an existing G-code file without starting it. Both this endpoint and MCP file_load reject replacement during an active or paused job, another load or heightmap mode. |
 | `POST /file/start` | `{}` | Start the loaded normal file. |
 | `POST /file/abort` | `{}` | Abort the sender. |
 | `POST /heightmap/configure` | geometry/grid/probe-feed fields | Set the Candle height-map grid. |

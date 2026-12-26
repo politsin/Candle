@@ -34,6 +34,9 @@ jobs:
     - name: Install
       run: cmake --install ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
 
+    - name: Check MCP and HTTP program replacement
+      run: python tools/test_mcp.py build/Candle/candle-cli.exe
+
     - name: Create archive
       run: |
         Compress-Archive -Path ${{github.workspace}}/build/Candle -DestinationPath candle.zip

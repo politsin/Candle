@@ -1256,7 +1256,8 @@ void frmMain::on_cmdFileOpen_clicked()
 
 void frmMain::on_cmdFileSend_clicked()
 {
-    if (m_currentModel->rowCount() == 1) return;
+    if (m_programLoading || m_senderState != SenderStopped || m_sdRun || m_currentModel->rowCount() <= 1)
+        return;
 
     on_cmdFileReset_clicked();
 
@@ -5570,10 +5571,13 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
     if (path == "/api/v1/file/open") {
         const auto fileName = request.value("path").toString();
         if (fileName.isEmpty() || !QFileInfo::exists(fileName) || !isGCodeFile(fileName)) return automationError("path must name an existing G-code file");
-        loadFile(fileName);
+        const QString error = loadAutomationFile(fileName);
+        if (!error.isEmpty()) return automationError(error);
         return automationStatus();
     }
     if (path == "/api/v1/file/start") {
+        if (m_senderState != SenderStopped || m_sdRun || m_programLoading)
+            return automationError("A job or program load is already active.");
         if (m_heightMapMode || m_programModel.rowCount() <= 1) return automationError("Load a normal G-code file before starting");
         on_cmdFileSend_clicked();
         return automationStatus();
@@ -5999,6 +6003,21 @@ void frmMain::storeOffsetsVars(QString response)
             tx.cap(2).toDouble()
         ));
     }
+}
+
+QString frmMain::loadAutomationFile(const QString &fileName)
+{
+    if (m_senderState != SenderStopped || m_sdRun || m_programLoading)
+        return "Cannot replace a program while a job or another load is active.";
+    if (m_heightMapMode)
+        return "Exit heightmap mode before loading a G-code program.";
+
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly))
+        return "Cannot open file: " + fileName;
+    file.close();
+    loadFile(fileName);
+    return {};
 }
 
 void frmMain::loadFile(QString fileName)

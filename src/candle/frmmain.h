@@ -579,6 +579,7 @@ private:
     void storeOffsetsVars(QString response);
 
     // Files/models
+    QString loadAutomationFile(const QString &fileName);
     void loadFile(QString fileName);
     void loadFile(const QList<QString> &data);
     // Line-addressed view of the program text: either spans into a

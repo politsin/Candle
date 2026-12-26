@@ -883,7 +883,11 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             done(textContent("File not found: " + path), true);
             return;
         }
-        m_main->loadFile(info.absoluteFilePath());
+        const QString error = m_main->loadAutomationFile(info.absoluteFilePath());
+        if (!error.isEmpty()) {
+            done(textContent(error), true);
+            return;
+        }
         done(textContent(jsonCompact(programSummaryObject())), false);
         return;
     }
