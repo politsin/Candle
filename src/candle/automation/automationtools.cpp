@@ -214,54 +214,6 @@ bool AutomationTools::deviceReady() const
     return isConnected() && m_main->m_resetCompleted;
 }
 
-int AutomationTools::consoleLineCount() const
-{
-    return m_main->ui->txtConsole->document()->blockCount();
-}
-
-void AutomationTools::waitForResponse(int baseLine, int timeoutMs,
-    std::function<bool (const QString &line)> isLast,
-    std::function<void (const QStringList &lines, bool responded)> done)
-{
-    QTimer *timer = new QTimer(this);
-    timer->setInterval(50);
-
-    QSharedPointer<int> next(new int(baseLine));
-    QSharedPointer<QStringList> lines(new QStringList());
-    QSharedPointer<QElapsedTimer> elapsed(new QElapsedTimer());
-    QSharedPointer<std::function<void (const QStringList &, bool)> > cb(new std::function<void (const QStringList &, bool)>(done));
-
-    elapsed->start();
-
-    connect(timer, &QTimer::timeout, this, [=]() {
-        QTextDocument *doc = m_main->ui->txtConsole->document();
-
-        while (*next < doc->blockCount()) {
-            QString line = doc->findBlockByNumber(*next).text().trimmed();
-            ++(*next);
-
-            if (line.isEmpty())
-                continue;
-            lines->append(line);
-
-            if (isLast(line)) {
-                timer->stop();
-                timer->deleteLater();
-                (*cb)(*lines, true);
-                return;
-            }
-        }
-
-        if (elapsed->elapsed() >= timeoutMs) {
-            timer->stop();
-            timer->deleteLater();
-            (*cb)(*lines, !lines->isEmpty());
-        }
-    });
-
-    timer->start();
-}
-
 // ---------------------------------------------------------------------------
 // State objects
 // ---------------------------------------------------------------------------
@@ -1461,28 +1413,40 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
 
 void AutomationTools::runGcode(const QStringList &commands, int waitMs, ResultCallback done)
 {
-    int base = consoleLineCount();
+    // A console block can contain both the command and its reply, and other
+    // polls can add lines. Track the actual acknowledgements for this call.
+    const int tag = m_nextCommandTag--;
+    if (waitMs > 0) {
+        auto *timer = new QTimer(this);
+        timer->setSingleShot(true);
+        auto lines = QSharedPointer<QStringList>::create();
+        auto remaining = QSharedPointer<int>::create(commands.size());
+        const auto finish = [timer, lines, commands, done](bool responded) {
+            timer->stop();
+            timer->deleteLater();
+            QJsonObject out;
+            out["sent"] = QJsonArray::fromStringList(commands);
+            out["response"] = QJsonArray::fromStringList(*lines);
+            out["responded"] = responded;
+            done(textContent(jsonCompact(out)), !responded);
+        };
+        connect(timer, &QTimer::timeout, timer, [finish] { finish(false); });
+        connect(m_main, &frmMain::responseReceived, timer,
+            [tag, lines, remaining, finish, timer](QString command, int index, QString response) {
+                if (index != tag || !timer->isActive()) return;
+                lines->append((command + " < " + response).split("; "));
+                if (--*remaining == 0) finish(true);
+            });
+        timer->start(qMin(waitMs, 15000));
+    }
 
-    foreach (const QString &command, commands)
-        m_main->sendCommand(command, -1, true, false);
+    for (const QString &command : commands)
+        m_main->sendCommand(command, tag, true, false);
 
     if (waitMs <= 0) {
         QJsonObject out;
         out["sent"] = QJsonArray::fromStringList(commands);
         out["responded"] = false;
         done(textContent(jsonCompact(out)), false);
-        return;
     }
-
-    waitForResponse(base, qBound(0, waitMs, 15000),
-        [](const QString &line) {
-            return line == "ok" || line.startsWith("error") || line.startsWith("ALARM:");
-        },
-        [done, commands](const QStringList &lines, bool responded) {
-            QJsonObject out;
-            out["sent"] = QJsonArray::fromStringList(commands);
-            out["response"] = QJsonArray::fromStringList(lines);
-            out["responded"] = responded;
-            done(textContent(jsonCompact(out)), !responded);
-        });
 }

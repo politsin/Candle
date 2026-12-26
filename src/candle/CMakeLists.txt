@@ -9,6 +9,8 @@ execute_process(
 )
 
 configure_file(versionconfig.h.in versionconfig.h)
+file(WRITE "${CMAKE_BINARY_DIR}/package-version.txt" "${APP_VERSION}")
+file(WRITE "${CMAKE_BINARY_DIR}/build-label.txt" "${APP_VERSION}-qt${Qt6_VERSION}-${BUILD_NUMBER}")
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 
 find_package(Qt6 REQUIRED COMPONENTS

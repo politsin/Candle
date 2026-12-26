@@ -5655,6 +5655,7 @@ frmMain::SendCommandResult frmMain::sendCommand(QString command, int tableIndex,
     // -1 - ui commands
     // -2 - utility commands
     // -3 - utility commands
+    // -4 - MCP print query, -5 and below - individual MCP command batches
 
     if (!m_currentConnection || !m_currentConnection->isConnected() || !m_resetCompleted)
         return SendDone;
@@ -5704,7 +5705,7 @@ frmMain::SendCommandResult frmMain::sendCommand(QString command, int tableIndex,
 
     // Processing spindle speed only from g-code program
     static QRegExp s("[Ss]0*(\\d+)");
-    if (s.indexIn(uncomment) != -1 && ca.tableIndex > -2) {
+    if (s.indexIn(uncomment) != -1 && (ca.tableIndex > -2 || ca.tableIndex <= -5)) {
         int speed = s.cap(1).toInt();
         if (ui->slbSpindle->value() != speed) {
             ui->slbSpindle->setValue(speed);

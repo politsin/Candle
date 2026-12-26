@@ -32,13 +32,6 @@ jobs:
         fetch-depth: 0
         fetch-tags: true
 
-    - name: Get latest tag
-      id: tag
-      run: |
-        tag=$(git describe --tags --abbrev=0)
-        version=${tag#v}
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-
     - name: Install Qt
       uses: jurplel/install-qt-action@v4
       with:
@@ -59,6 +52,12 @@ jobs:
     - name: Install
       run: |
         cmake --install ${{github.workspace}}/${{ matrix.build_dir }} --config Release
+
+    - name: Read build identity
+      id: package
+      run: |
+        echo "version=$(cat ${{ matrix.build_dir }}/package-version.txt)" >> "$GITHUB_OUTPUT"
+        echo "label=$(cat ${{ matrix.build_dir }}/build-label.txt)" >> "$GITHUB_OUTPUT"
 
     - name: Create bundle
       run: |
@@ -85,10 +84,10 @@ jobs:
     - name: Create image
       run: |
         ln -s /Applications ${{github.workspace}}/${{ matrix.build_dir }}/Candle/Applications
-        hdiutil create -volname "Candle Installer" -srcfolder ${{github.workspace}}/${{ matrix.build_dir }}/Candle -ov -format UDZO candle-${{steps.tag.outputs.version}}-macos-${{ matrix.arch }}.dmg
+        hdiutil create -volname "Candle Installer" -srcfolder ${{github.workspace}}/${{ matrix.build_dir }}/Candle -ov -format UDZO candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}.dmg
 
     - name: Upload image
       uses: actions/upload-artifact@v4
       with:
-        name: candle-${{steps.tag.outputs.version}}-macos-${{ matrix.arch }}
-        path: candle-${{steps.tag.outputs.version}}-macos-${{ matrix.arch }}.dmg
+        name: candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}
+        path: candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}.dmg

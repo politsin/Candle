@@ -117,7 +117,7 @@ class Handler(socketserver.StreamRequestHandler):
             self.send_lines(["G54 X:0.000 Y:0.000 Z:0.000",
                              "G57 X:0.000 Y:0.000 Z:0.000"])
         elif c == "$G":
-            self.send_lines(["G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0"])
+            self.send_lines(["[GC:G0 G54 G17 G21 G90 G94 M5 M9 T0 F0 S0]"])
         elif c == "$I":
             banner = "ARM32 V2.7.20240824" if not self.server.plain else "1.1f.20170801"
             self.send_lines([f"[VER:{banner}:]", "[OPT:VZL,35,254]"])

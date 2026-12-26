@@ -44,27 +44,26 @@ jobs:
     - name: Install
       run: cmake --install ${{github.workspace}}/build --config ${{env.BUILD_TYPE}}
 
+    - name: Read build identity
+      id: package
+      run: |
+        echo "version=$(cat build/package-version.txt)" >> "$GITHUB_OUTPUT"
+        echo "label=$(cat build/build-label.txt)" >> "$GITHUB_OUTPUT"
+
     - name: Check MCP and HTTP program replacement
       run: xvfb-run -a python3 tools/test_mcp.py build/Candle/candle
 
-    - name: Get latest tag
-      id: tag
-      run: |
-        tag=$(git describe --tags --abbrev=0)
-        version=${tag#v}
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-
     - name: Prepare package
       run: |
-        mkdir -p ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}/opt/candle
-        cp -r ${{github.workspace}}/build/Candle/* ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}/opt/candle
-        cp -r ${{github.workspace}}/deploy/linux/* ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}
-        sed -i 's/{version}/${{steps.tag.outputs.version}}/' ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}/DEBIAN/control
-        chmod 0755 ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}/DEBIAN/postinst ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}/DEBIAN/prerm
-        dpkg-deb --build ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}
+        mkdir -p ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}/opt/candle
+        cp -r ${{github.workspace}}/build/Candle/* ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}/opt/candle
+        cp -r ${{github.workspace}}/deploy/linux/* ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}
+        sed -i 's/{version}/${{steps.package.outputs.version}}/' ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}/DEBIAN/control
+        chmod 0755 ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}/DEBIAN/postinst ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}/DEBIAN/prerm
+        dpkg-deb --build ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}
 
     - name: Upload artifact
       uses: actions/upload-artifact@v4
       with:
-        name: candle-${{steps.tag.outputs.version}}-linux
-        path: ${{github.workspace}}/deploy/candle-${{steps.tag.outputs.version}}.deb
+        name: candle-${{steps.package.outputs.label}}-linux
+        path: ${{github.workspace}}/deploy/candle-${{steps.package.outputs.label}}.deb

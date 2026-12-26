@@ -56,12 +56,6 @@ private:
     static QWidgetList openDialogs();
     static QJsonArray openDialogsInfo();
 
-    int consoleLineCount() const;
-    // Collects console output until the predicate sees a line or timeout.
-    void waitForResponse(int baseLine, int timeoutMs,
-        std::function<bool (const QString &line)> isLast,
-        std::function<void (const QStringList &lines, bool responded)> done);
-
     QJsonObject machineStateObject() const;
     QJsonObject programSummaryObject() const;
 
@@ -71,6 +65,7 @@ private:
     bool m_allowMotion;
     QString m_lastStatus;
     quint64 m_statusSequence = 0;
+    int m_nextCommandTag = -5;
 };
 
 #endif // AUTOMATIONTOOLS_H

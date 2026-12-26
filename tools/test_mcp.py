@@ -100,7 +100,10 @@ def check(executable, server, directory, connection):
             assert not call("status_report")["isError"]
         # A print query may finish ahead of a buffered move. Conversely, a
         # standalone PRB belongs to the probe, even with $# pending.
-        assert not call("gcode_send", command="G1 X5 F100", waitMs=0)["isError"]
+        batch = tool_data('gcode_send', commands=['G21', 'G90'], waitMs=1000)
+        assert batch['responded'] and batch['response'] == ['G21 < ok', 'G90 < ok'], batch
+        delayed = call("gcode_send", command="G1 X5 F100", waitMs=150)
+        assert delayed["isError"] and not json.loads(delayed["content"][0]["text"])["responded"], delayed
         assert any("[VER:" in line for line in tool_data("grbl_query", command="$I"))
         assert not call("gcode_send", command="G38.2 Z-1 F10", waitMs=0)["isError"]
         offsets = tool_data("grbl_query", command="$#")
