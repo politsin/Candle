@@ -131,6 +131,10 @@
 <context>
     <name>frmMain</name>
     <message>
+        <source>Switch device profile</source>
+        <translation>Переключить устройство</translation>
+    </message>
+    <message>
         <source>Motors</source>
         <translation>Моторы</translation>
     </message>

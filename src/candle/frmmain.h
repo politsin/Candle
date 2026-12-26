@@ -367,7 +367,8 @@ private:
     QMap<DeviceState, QString> m_statusForeColors;
     QMap<QString, QString> m_defaultColors;
 
-    QActionGroup *m_profilesActionGroup;
+    QActionGroup *m_profilesActionGroup = nullptr;
+    QComboBox *m_deviceProfile = nullptr;
     QString m_currentProfileName;
 
     QMenu *m_tableMenu;
@@ -428,6 +429,7 @@ private:
 
     // Connections
     Connection *m_currentConnection;
+    quint64 m_connectionGeneration = 0;
     QTcpServer *m_automationServer;
     int m_automationPort;
     QString m_automationInstanceId;
@@ -552,6 +554,8 @@ private:
     void storeSettings();
     void restoreSettings();
 
+    void updateDeviceProfiles();
+    void updateDeviceProfileAvailability();
     void saveProfiles(QSettings &settings);
     void loadProfiles(QSettings &settings);
 

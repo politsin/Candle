@@ -130,8 +130,15 @@ def check(executable, server, directory, connection):
         assert any("G54" in line for line in offsets)
         assert not any("PRB:" in line for line in offsets)
         assert not call("file_load", path=str(program))["isError"]
+        def profile_enabled():
+            profile = tool_data("ui_tree", root="cboDeviceProfile")
+            assert profile["class"] == "QComboBox" and profile["value"], profile
+            return profile.get("enabled", True)
+
+        assert profile_enabled()
         assert not call("job_control", action="start")["isError"]
         assert server.waiting.wait(5)
+        assert not profile_enabled()
         assert call("file_load", path=str(other))["isError"]
         assert not request(base + "file/open", {"path": str(other)})["ok"]
         assert Path(status()["loaded_file"]) == program
@@ -142,6 +149,7 @@ def check(executable, server, directory, connection):
         wait_for(lambda: tool_data("machine_state")["sender"] == "Paused")
         assert call("job_control", action="pause")["isError"]
         assert tool_data("machine_state")["sender"] == "Paused"
+        assert not profile_enabled()
         assert "M30" not in server.commands
         assert not call("job_control", action="resume")["isError"]
         wait_for(lambda: "M30" in server.commands)
@@ -150,6 +158,7 @@ def check(executable, server, directory, connection):
         wait_for(lambda: tool_data("message_box")["open"])
         assert not call("message_box", accept=True)["isError"]
         wait_for(lambda: tool_data("machine_state")["sender"] == "Stopped")
+        assert profile_enabled()
         assert not call("file_load", path=str(other))["isError"]
         assert Path(status()["loaded_file"]) == other
     finally:

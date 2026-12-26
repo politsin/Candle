@@ -281,6 +281,21 @@ void frmMain::initUi()
     createNativeCameraDock();
     createNativeCameraSettings();
 
+    m_deviceProfile = new QComboBox(ui->grpState);
+    m_deviceProfile->setObjectName("cboDeviceProfile");
+    m_deviceProfile->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_deviceProfile->setMinimumContentsLength(8);
+    m_deviceProfile->setToolTip(tr("Switch device profile"));
+    connect(m_deviceProfile, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0 || !m_profilesActionGroup) return;
+        auto *action = m_profilesActionGroup->actions().value(index);
+        if (!action || !action->isEnabled() || m_programLoading) {
+            updateDeviceProfiles();
+            return;
+        }
+        if (!action->isChecked()) action->trigger();
+    });
+
     auto *connectionLayout = new QHBoxLayout();
     connectionLayout->setContentsMargins(3, 2, 3, 2);
     connectionLayout->setSpacing(6);
@@ -315,6 +330,7 @@ void frmMain::initUi()
     connectionLayout->addWidget(m_connectionBanner, 1);
     connectionLayout->addWidget(m_connectionRefreshButton, 0, Qt::AlignTop);
     ui->verticalLayout_6->insertLayout(0, connectionLayout);
+    ui->verticalLayout_6->insertWidget(0, m_deviceProfile);
 
     // All User panels use Candle's regular "group header + body" structure.
     // A plain checkable QGroupBox does not hide its contents on collapse and
@@ -1101,6 +1117,7 @@ void frmMain::on_actServiceProfilesCreate_triggered()
     }
 
     m_currentProfileName = profileName;
+    updateDeviceProfiles();
     ui->actServiceProfilesDelete->setEnabled(true);
 
     updateControlsState();
@@ -1117,6 +1134,7 @@ void frmMain::on_actServiceProfilesDelete_triggered()
 
         m_profilesActionGroup->removeAction(action);
         ui->mnuServiceProfiles->removeAction(action);
+        action->deleteLater();
     }
 
     actions.first()->setChecked(true);
@@ -1189,6 +1207,7 @@ void frmMain::on_actServiceProfilesImport_triggered()
             ui->mnuServiceProfiles->insertAction(separator, action);
 
             connect(action, &QAction::toggled, this, &frmMain::onActServiceProfilesSelected);
+            updateDeviceProfiles();
         }
     }
 }
@@ -3276,9 +3295,10 @@ void frmMain::onConnectionConnected()
 
     updateControlsState();
 
-    QTimer::singleShot(1000, this, [this, connection = QPointer<Connection>(m_currentConnection)]()
+    const auto generation = ++m_connectionGeneration;
+    QTimer::singleShot(1000, this, [this, generation, connection = QPointer<Connection>(m_currentConnection)]()
     {
-        if (!connection || !connection->isConnected()) return;
+        if (!connection || !connection->isConnected() || generation != m_connectionGeneration) return;
         if (m_marlinProtocol) {
             initializeMarlinConnection();
             return;
@@ -3313,6 +3333,7 @@ void frmMain::onConnectionConnected()
 
 void frmMain::onConnectionDisconnected()
 {
+    ++m_connectionGeneration;
     updateControlsState();
 }
 
@@ -3888,6 +3909,16 @@ void frmMain::onScriptException(const QScriptValue &exception)
 }
 #endif
 
+void frmMain::updateDeviceProfiles()
+{
+    const QSignalBlocker blocker(m_deviceProfile);
+    m_deviceProfile->clear();
+    const auto actions = m_profilesActionGroup->actions();
+    for (auto *action : actions)
+        m_deviceProfile->addItem(action->text());
+    m_deviceProfile->setCurrentIndex(actions.indexOf(m_profilesActionGroup->checkedAction()));
+}
+
 void frmMain::onActServiceProfilesSelected(bool checked)
 {
     if (!checked)
@@ -3909,12 +3940,35 @@ void frmMain::onActServiceProfilesSelected(bool checked)
         }
     }
 
+    const bool switching = m_currentConnection && m_currentProfileName != action->text();
     m_currentProfileName = action->text();
-    m_skipConnectionReset = false;
+    updateDeviceProfiles();
+    m_skipConnectionReset = switching;
+    if (switching) {
+        // Cancel even a pending connection attempt before changing the endpoint.
+        m_currentConnection->disconnect();
+        m_commands.clear();
+        m_queue.clear();
+        m_automationResponses.clear();
+        m_automationLastError.clear();
+        m_resetCompleted = false;
+        m_statusReceived = false;
+        m_updateParserStatus = false;
+        m_updateSpindleSpeed = false;
+        m_storedParserStatus.clear();
+        setDeviceState(DeviceUnknown);
+        emit statusReceived(QString());
+        ui->glwVisualizer->setParserStatus(QString());
+        ui->txtStatus->clear();
+        for (auto *position : ui->grpState->findChildren<QDoubleSpinBox*>())
+            position->setValue(0);
+    }
 
     m_storage.restore(profile.settings);
     restoreSettings();
 
+    if (switching && !m_currentConnection->isConnected() && !qApp->property("automationNoAutoConnect").toBool())
+        m_currentConnection->connect();
     ui->actServiceProfilesDelete->setEnabled(action != ui->actServiceProfilesDefault);
 }
 
@@ -6747,6 +6801,16 @@ void frmMain::setupCoordsTextboxes()
     ui->txtWPosZ->setMaximum(bound);
 }
 
+void frmMain::updateDeviceProfileAvailability()
+{
+    const bool canSwitch = m_senderState == SenderStopped && !m_sdRun && !m_programLoading
+        && (!m_currentConnection || !m_currentConnection->isConnected() || m_deviceState == DeviceUnknown || m_deviceState == DeviceIdle
+            || m_deviceState == DeviceAlarm);
+    m_deviceProfile->setEnabled(canSwitch);
+    if (m_profilesActionGroup) m_profilesActionGroup->setEnabled(canSwitch);
+    ui->mnuServiceProfiles->setEnabled(canSwitch);
+}
+
 void frmMain::updateControlsState() {
     bool portOpened = m_currentConnection && m_currentConnection->isConnected();
     bool process = (m_senderState == SenderTransferring) || (m_senderState == SenderStopping) || m_sdRun;
@@ -6757,6 +6821,7 @@ void frmMain::updateControlsState() {
     // State is informational. Keep it enabled while the controller is offline
     // so its refresh button can initiate a new Wi-Fi/serial connection.
     ui->grpState->setEnabled(true);
+    updateDeviceProfileAvailability();
     ui->grpControl->setEnabled(portOpened);
     ui->widgetSpindle->setEnabled(portOpened);
     const bool motorDisableAvailable = portOpened && m_resetCompleted
@@ -7624,6 +7689,7 @@ void frmMain::setSenderState(SenderState state)
 {
     if (m_senderState != state) {
         m_senderState = state;
+        updateDeviceProfileAvailability();
         emit senderStateChanged(state);
     }
 }
@@ -7632,6 +7698,7 @@ void frmMain::setDeviceState(DeviceState state)
 {
     if (m_deviceState != state) {
         m_deviceState = state;
+        updateDeviceProfileAvailability();
         emit deviceStateChanged(state);
     }
 }
@@ -7821,6 +7888,10 @@ void frmMain::updateConnectionBanner()
 
     const QString protocol = m_marlinProtocol ? "Marlin" : "GRBL";
     m_connectionBanner->setText(transport + " · " + protocol);
+    if (m_settings->connectionType() == ConnectionType::Telnet)
+        m_connectionBanner->setToolTip(m_settings->telnetAddress() + ":" + QString::number(m_settings->telnetPort()));
+    else
+        m_connectionBanner->setToolTip(QString());
     m_connectionRefreshButton->setEnabled(m_currentConnection);
     m_connectionIndicator->setStyleSheet(connected
         ? "QLabel { background: #17813d; border: 1px solid #0f5a2a; border-radius: 1px; }"
