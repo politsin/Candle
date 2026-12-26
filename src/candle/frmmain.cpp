@@ -87,7 +87,9 @@ static QString grblPrintQuery(const QString &response)
     if (response.startsWith("$N0=") || response.startsWith("$N1=")) return "$N";
     static const QRegularExpression settings(R"(^\$\d+\s*=)");
     if (settings.match(response).hasMatch()) return "$$";
-    static const QRegularExpression offsets(R"(^\[(?:G5[4-9]|G28|G30|G92|TLO|PRB):)");
+    // A standalone PRB report acknowledges a probe move. The $# report
+    // starts with a coordinate system and may include PRB later.
+    static const QRegularExpression offsets(R"(^\[(?:G5[4-9]|G28|G30|G92|TLO):)");
     if (offsets.match(response).hasMatch()) return "$#";
     return {};
 }
