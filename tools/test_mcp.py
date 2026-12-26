@@ -90,7 +90,7 @@ def check(executable, server, directory, connection):
         return json.loads(call(name, **arguments)["content"][0]["text"])
 
     program = directory / "active.nc"
-    program.write_text("G21\nG90\nG1 X10 F100\nM30\n")
+    program.write_text("G21\nG90\nG1 X10 F100\n" + "G1 X11 F100\n" * 20 + "M30\n")
     other = directory / "replacement.nc"
     other.write_text("G21\nG1 X99 F100\nM30\n")
     process = subprocess.Popen([
@@ -123,8 +123,17 @@ def check(executable, server, directory, connection):
         assert call("file_load", path=str(other))["isError"]
         assert not request(base + "file/open", {"path": str(other)})["ok"]
         assert Path(status()["loaded_file"]) == program
+        assert call("job_control", action="resume")["isError"]
+        assert tool_data("machine_state")["sender"] == "Transferring"
+        assert not call("job_control", action="pause")["isError"]
         server.release.set()
+        wait_for(lambda: tool_data("machine_state")["sender"] == "Paused")
+        assert call("job_control", action="pause")["isError"]
+        assert tool_data("machine_state")["sender"] == "Paused"
+        assert "M30" not in server.commands
+        assert not call("job_control", action="resume")["isError"]
         wait_for(lambda: "M30" in server.commands)
+        assert server.commands.count("G1 X11 F100") == 20
         assert "G1 X99 F100" not in server.commands
         wait_for(lambda: tool_data("message_box")["open"])
         assert not call("message_box", accept=True)["isError"]

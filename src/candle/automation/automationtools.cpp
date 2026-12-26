@@ -814,7 +814,10 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             return;
         }
 
-        if (!button->isEnabled()) {
+        // Pause and resume share a toggle. A repeated request must never reverse it.
+        const bool wrongDirection = (action == "pause" && button->isChecked())
+            || (action == "resume" && !button->isChecked());
+        if (!button->isEnabled() || wrongDirection) {
             done(textContent(QString("'%1' is not available: %2")
                 .arg(action, !isConnected() ? "not connected" :
                     (m_main->m_currentModel->rowCount() <= 1 && action == "start" ?
