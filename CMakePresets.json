@@ -26,12 +26,13 @@
         },
         {
             "name": "windows-x64-qt6-release",
-            "displayName": "Windows x64 Qt 6.11.2 Release",
+            "displayName": "Windows x64 Qt 6.12.1 Release",
             "generator": "Visual Studio 17 2022",
             "binaryDir": "${sourceDir}/build-qt6",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_PREFIX_PATH": "W:/Qt/6.11.2/msvc2022_64",
+                "CMAKE_PREFIX_PATH": "W:/Qt/6.12.1/msvc2022_64",
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-qt6/Candle",
                 "CANDLE_ENABLE_LEGACY_SCRIPTS": "OFF",
                 "CMAKE_C_COMPILER": "cl.exe",
                 "CMAKE_CXX_COMPILER": "cl.exe"
@@ -44,10 +45,18 @@
             "binaryDir": "${sourceDir}/build",
             "cacheVariables": {
                 "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/Candle",
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "osx-arm64-release",
+            "displayName": "macOS ARM64 Release",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-arm64",
+            "cacheVariables": {
+                "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-arm64/Candle",
                 "CMAKE_BUILD_TYPE": "Release",
-                "CMAKE_TOOLCHAIN_FILE": "~/vcpkg/scripts/buildsystems/vcpkg.cmake",
-                "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
-                "VCPKG_TARGET_TRIPLET": "x64-osx-dynamic-release"
+                "CMAKE_OSX_ARCHITECTURES": "arm64"
             }
         },
         {
@@ -77,7 +86,7 @@
         },
         {
             "name": "windows-x64-qt6-release",
-            "displayName": "Windows x64 Qt 6.11.2 Release",
+            "displayName": "Windows x64 Qt 6.12.1 Release",
             "configurePreset": "windows-x64-qt6-release",
             "configuration": "Release"
         },
@@ -85,6 +94,12 @@
             "name": "osx-x64-release",
             "displayName": "OS X x64 Release",
             "configurePreset": "osx-x64-release",
+            "configuration": "Release"
+        },
+        {
+            "name": "osx-arm64-release",
+            "displayName": "macOS ARM64 Release",
+            "configurePreset": "osx-arm64-release",
             "configuration": "Release"
         },
         {

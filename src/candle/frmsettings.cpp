@@ -110,8 +110,8 @@ frmSettings::frmSettings(QWidget *parent) :
     foreach (const QString &t, tl) {
         const auto match = fx.match(t);
         if (match.hasMatch()) {
-            QLocale l(match.captured(1));
-            ui->cboLanguage->addItem(l.nativeLanguageName(), l.name().left(2));
+            const QString locale = match.captured(1);
+            ui->cboLanguage->addItem(QLocale(locale).nativeLanguageName(), locale);
         }
     }
 }
@@ -719,6 +719,15 @@ QString frmSettings::language()
 void frmSettings::setLanguage(QString language)
 {
     int i = ui->cboLanguage->findData(language);
+    if (i == -1) {
+        // Older configs stored a bare language code ("zh"); match its regional variant.
+        for (int j = 0; j < ui->cboLanguage->count(); j++) {
+            if (ui->cboLanguage->itemData(j).toString().startsWith(language + "_")) {
+                i = j;
+                break;
+            }
+        }
+    }
     if (i != -1) ui->cboLanguage->setCurrentIndex(i);
 }
 

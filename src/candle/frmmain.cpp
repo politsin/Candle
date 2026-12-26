@@ -2,6 +2,9 @@
 // Copyright 2015-2026 Hayrullin Denis Ravilevich
 
 #include <QFileDialog>
+#include <QSaveFile>
+#include <algorithm>
+#include <functional>
 #include <QTextStream>
 #include <QDebug>
 #include <QDesktopServices>
@@ -39,6 +42,10 @@
 #include <QElapsedTimer>
 #include <QSignalBlocker>
 #include <QtConcurrent/QtConcurrent>
+#include <QThread>
+#include <QThreadPool>
+#include <atomic>
+#include <memory>
 #include <QClipboard>
 #include <QStyleFactory>
 #include <QHostAddress>
@@ -65,6 +72,7 @@
 #include "settings/settingsprofileentry.h"
 #include "utils/optarg.h"
 #include "utils/timeestimator.h"
+#include "utils/interpolation.h"
 #include "connections/serialportconnection.h"
 #include "connections/telnetconnection.h"
 #include "connections/websocketconnection.h"
@@ -76,7 +84,7 @@ frmMain::frmMain(QWidget *parent) : QMainWindow(parent), ui(new Ui::frmMain)
 
 #ifdef Q_OS_WIN
     m_defaultStyleName = "windowsvista";
-#elif Q_OS_MACOS
+#elif defined(Q_OS_MACOS)
     m_defaultStyleName = "macintosh";
 #else
     m_defaultStyleName = "fusion";
@@ -866,8 +874,10 @@ void frmMain::on_actFileSave_triggered()
     if (!m_heightMapMode) {
         // G-code saving
         if (m_programFileName.isEmpty()) on_actFileSaveAs_triggered(); else {
-            saveProgramToFile(m_programFileName, &m_programModel);
-            m_fileChanged = false;
+            if (saveProgramToFile(m_programFileName, &m_programModel))
+                m_fileChanged = false;
+            else
+                QMessageBox::critical(this, windowTitle(), tr("Can't save file:\n") + m_programFileName);
         }
     } else {
         // Height map saving
@@ -1311,11 +1321,11 @@ void frmMain::on_cmdFileReset_clicked()
     m_probeIndex = -1;
 
     if (!m_heightMapMode) {
-        QList<LineSegment*> *list = m_viewParser.getLineSegments();
+        QVector<LineSegment> *list = m_viewParser.getLineSegments();
 
         QList<int> indexes;
         for (int i = 0; i < list->count(); i++) {
-            list->at(i)->setIsDrawn(false);
+            list->operator[](i).setIsDrawn(false);
             indexes.append(i);
         }
         m_codeDrawer->update(indexes);
@@ -1604,7 +1614,7 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
         if (m_programHeightmapModel.rowCount() == 0) {
 
             // Modifying linesegments
-            QList<LineSegment*> *list = m_viewParser.getLineSegments();
+            QVector<LineSegment> *list = m_viewParser.getLineSegments();
             QRectF borderRect = borderRectFromTextboxes();
             double x, y, z;
             QVector3D point;
@@ -1612,17 +1622,22 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
             progress.setLabelText(tr("Subdividing segments..."));
             progress.setMaximum(list->count() - 1);
 
-            for (int i = 0; i < list->count(); i++) {
-                if (!list->at(i)->isZMovement()) {
-                    QList<LineSegment*> subSegments = subdivideSegment(list->at(i));
+            // Build subdivided copy; segment line numbers are preserved for CSR rebuild
+            QVector<LineSegment> modifiedSegments;
 
-                    if (subSegments.count() > 0) {
-                        delete list->at(i);
-                        list->removeAt(i);
-                        foreach (LineSegment* subSegment, subSegments) list->insert(i++, subSegment);
-                        i--;
+            for (int i = 0; i < list->count(); i++) {
+                bool subdivided = false;
+
+                if (!list->operator[](i).isZMovement()) {
+                    QVector<LineSegment> subSegments = subdivideSegment(list->operator[](i));
+                    if (!subSegments.isEmpty()) {
+                        modifiedSegments += subSegments;
+                        subdivided = true;
                     }
                 }
+
+                if (!subdivided)
+                    modifiedSegments.append(list->at(i));
 
                 if (progress.isVisible() && (i % PROGRESSSTEP == 0)) {
                     progress.setMaximum(list->count() - 1);
@@ -1633,20 +1648,21 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
             }
 
             progress.setLabelText(tr("Updating Z-coordinates..."));
-            progress.setMaximum(list->count() - 1);
+            progress.setMaximum(modifiedSegments.count() - 1);
 
-            for (int i = 0; i < list->count(); i++) {
+            // Apply interpolated Z-coordinates to the subdivided segments.
+            for (int i = 0; i < modifiedSegments.count(); i++) {
                 if (i == 0) {
-                    x = list->at(i)->getStart().x();
-                    y = list->at(i)->getStart().y();
-                    z = list->at(i)->getStart().z() + Interpolation::bicubicInterpolate(borderRect, &m_heightMapModel, x, y);
-                    list->at(i)->setStart(QVector3D(x, y, z));
-                } else list->at(i)->setStart(list->at(i - 1)->getEnd());
+                    x = modifiedSegments[i].getStart().x();
+                    y = modifiedSegments[i].getStart().y();
+                    z = modifiedSegments[i].getStart().z() + Interpolation::bicubicInterpolate(borderRect, &m_heightMapModel, x, y);
+                    modifiedSegments[i].setStart(QVector3D(x, y, z));
+                } else modifiedSegments[i].setStart(modifiedSegments[i - 1].getEnd());
 
-                x = list->at(i)->getEnd().x();
-                y = list->at(i)->getEnd().y();
-                z = list->at(i)->getEnd().z() + Interpolation::bicubicInterpolate(borderRect, &m_heightMapModel, x, y);
-                list->at(i)->setEnd(QVector3D(x, y, z));
+                x = modifiedSegments[i].getEnd().x();
+                y = modifiedSegments[i].getEnd().y();
+                z = modifiedSegments[i].getEnd().z() + Interpolation::bicubicInterpolate(borderRect, &m_heightMapModel, x, y);
+                modifiedSegments[i].setEnd(QVector3D(x, y, z));
 
                 if (progress.isVisible() && (i % PROGRESSSTEP == 0)) {
                     progress.setValue(i);
@@ -1654,6 +1670,11 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
                     if (progress.wasCanceled()) throw cancel;
                 }
             }
+
+            // Modified commands are built from the modified segments
+            // (subdivided, Z-corrected). The view parser is re-parsed from
+            // the modified program by updateParser() below.
+            list = &modifiedSegments;
 
             progress.setLabelText(tr("Modifying G-code program..."));
             progress.setMaximum(m_programModel.rowCount() - 2);
@@ -1681,7 +1702,7 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
 
             m_programLoading = true;
             for (int i = 0; i < m_programModel.rowCount() - 1; i++) {
-                command = m_programModel.data().at(i).command;
+                command = QString::fromUtf8(m_programModel.commandAt(i));
                 line = m_programModel.data().at(i).line;
                 isLinearMove = false;
                 hasCommand = false;
@@ -1693,6 +1714,11 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
                 } else {
                     // Get commands args
                     args = m_programModel.data().at(i).args;
+
+                    // Derive args on demand (lazy cache stays empty until re-parse)
+                    if (args.isEmpty())
+                        args = GcodePreprocessorUtils::splitCommand(
+                            GcodePreprocessorUtils::removeComment(m_programModel.commandAt(i)));
                     newCommand.clear();
 
                     // Prevent G53 commands from modification
@@ -1736,14 +1762,14 @@ void frmMain::on_chkHeightMapUse_clicked(bool checked)
 
                     // Find first linesegment by command index
                     for (int j = lastSegmentIndex; j < list->count(); j++) {
-                        if (list->at(j)->getLineNumber() == line) {
-                            if (!qIsNaN(list->at(j)->getEnd().length()) && (isLinearMove || (!hasCommand && !lastCode.isEmpty()))) {
+                        if (list->at(j).getLineNumber() == line) {
+                            if (!qIsNaN(list->at(j).getEnd().length()) && (isLinearMove || (!hasCommand && !lastCode.isEmpty()))) {
                                 // Create new commands for each linesegment with given command index
-                                while ((j < list->count()) && (list->at(j)->getLineNumber() == line)) {
+                                while ((j < list->count()) && (list->at(j).getLineNumber() == line)) {
 
-                                    point = list->at(j)->getEnd();
-                                    if (!list->at(j)->isAbsolute()) point -= list->at(j)->getStart();
-                                    if (!list->at(j)->isMetric()) point /= 25.4f;
+                                    point = list->at(j).getEnd();
+                                    if (!list->at(j).isAbsolute()) point -= list->at(j).getStart();
+                                    if (!list->at(j).isMetric()) point /= 25.4f;
 
                                     item.command = (newCommand + QString("X%1Y%2Z%3")
                                             .arg(point.x(), 0, 'f', 3).arg(point.y(), 0, 'f', 3).arg(point.z(), 0, 'f', 3)).toUtf8();
@@ -1985,11 +2011,11 @@ void frmMain::on_cmdHeightMapMode_toggled(bool checked)
     }
 
     // Shadow toolpath
-    QList<LineSegment*> *list = m_viewParser.getLineSegments();
+    QVector<LineSegment> *list = m_viewParser.getLineSegments();
     QList<int> indexes;
     for (int i = m_lastDrawnLineIndex; i < list->count(); i++) {
-        list->at(i)->setIsDrawn(checked);
-        list->at(i)->setIsHighlight(false);
+        list->operator[](i).setIsDrawn(checked);
+        list->operator[](i).setIsHighlight(false);
         indexes.append(i);
     }
     // Update only vertex color.
@@ -2610,20 +2636,20 @@ void frmMain::onConnectionDataReceived(QString data)
                 m_sdProcessedCommandIndex = processedCommandIndex;
 
                 GcodeViewParse *parser = m_currentDrawer->viewParser();
-                QList<LineSegment*> *list = parser->getLineSegments();
+                QVector<LineSegment> *list = parser->getLineSegments();
 
                 int i;
                 QList<int> drawnLines;
 
                 for (i = m_lastDrawnLineIndex; i < list->count()
-                    && list->at(i)->getLineNumber() <= (m_currentModel->data().at(processedCommandIndex).line); i++)
+                    && list->at(i).getLineNumber() <= (m_currentModel->data().at(processedCommandIndex).line); i++)
                 {
                     drawnLines << i;
                 }
 
                 if (!drawnLines.isEmpty()) {
                     foreach (int j, drawnLines) {
-                        list->at(j)->setIsDrawn(true);
+                        list->operator[](j).setIsDrawn(true);
                     }
                     m_currentDrawer->update(drawnLines);
 
@@ -2678,12 +2704,12 @@ void frmMain::onConnectionDataReceived(QString data)
             bool toolOnToolpath = false;
 
             QList<int> drawnLines;
-            QList<LineSegment*> *list = parser->getLineSegments();
+            QVector<LineSegment> *list = parser->getLineSegments();
 
             for (int i = m_lastDrawnLineIndex; i < list->count()
-                && list->at(i)->getLineNumber() <= (m_currentModel->data().at(m_fileProcessedCommandIndex).line + 1); i++)
+                && list->at(i).getLineNumber() <= (m_currentModel->data().at(m_fileProcessedCommandIndex).line + 1); i++)
             {
-                if (list->at(i)->contains(m_codeDrawer->rotation().transposed() * toolPosition))
+                if (list->at(i).contains(m_codeDrawer->rotation().transposed() * toolPosition))
                 {
                     toolOnToolpath = true;
                     m_lastDrawnLineIndex = i;
@@ -2694,7 +2720,7 @@ void frmMain::onConnectionDataReceived(QString data)
 
             if (toolOnToolpath) {
                 foreach (int i, drawnLines) {
-                    list->at(i)->setIsDrawn(true);
+                    list->operator[](i).setIsDrawn(true);
                 }
                 if (!drawnLines.isEmpty()) {
                     m_currentDrawer->update(drawnLines);
@@ -2704,7 +2730,7 @@ void frmMain::onConnectionDataReceived(QString data)
             {
                 qWarning(generalLogCategory)
                 << QString("Tool not on toolpath. Last drawn line index: %1, model line: %2, processed index: %3")
-                    .arg(list->at(m_lastDrawnLineIndex)->getLineNumber())
+                    .arg(list->at(m_lastDrawnLineIndex).getLineNumber())
                     .arg(m_currentModel->data().at(m_fileProcessedCommandIndex).line)
                     .arg(m_fileProcessedCommandIndex);
             }
@@ -2868,9 +2894,18 @@ void frmMain::onConnectionDataReceived(QString data)
                     m_resetCompleted = true;
                     m_updateParserStatus = true;
 
-                    // Query grbl settings
-                    sendCommand("$$", -2, m_settings->showUICommands());
-                    sendCommand("$#", -2, m_settings->showUICommands(), true);
+                    // Some firmwares (e.g. "Grbl for ARM32" forks) print a multi-line reset
+                    // banner. Sending $$ right after the first banner line makes the remaining
+                    // banner lines fold into the $$ response, so wait for the port to go quiet.
+                    QTimer::singleShot(1000, this, [this]()
+                    {
+                        if (!m_currentConnection || !m_currentConnection->isConnected())
+                            return;
+
+                        // Query grbl settings
+                        sendCommand("$$", -2, m_settings->showUICommands());
+                        sendCommand("$#", -2, m_settings->showUICommands(), true);
+                    });
                 }
 
                 // Clear command buffer on "M2" & "M30" command (old firmwares)
@@ -3093,7 +3128,7 @@ void frmMain::onConnectionDataReceived(QString data)
                 // Toolpath shadowing on check mode
                 if (m_deviceState == DeviceCheck) {
                     GcodeViewParse *parser = m_currentDrawer->viewParser();
-                    QList<LineSegment*> *list = parser->getLineSegments();
+                    QVector<LineSegment> *list = parser->getLineSegments();
 
                     if ((m_senderState != SenderStopping) && m_fileProcessedCommandIndex < m_currentModel->rowCount() - 1)
                     {
@@ -3101,25 +3136,25 @@ void frmMain::onConnectionDataReceived(QString data)
                         QList<int> drawnLines;
 
                         for (i = m_lastDrawnLineIndex; i < list->count()
-                                && list->at(i)->getLineNumber() <= (m_currentModel->data().at(m_fileProcessedCommandIndex).line); i++)
+                                && list->at(i).getLineNumber() <= (m_currentModel->data().at(m_fileProcessedCommandIndex).line); i++)
                         {
                             drawnLines << i;
                         }
 
                         if (!drawnLines.isEmpty() && (i < list->count())) {
                             m_lastDrawnLineIndex = i;
-                            QVector3D vec = list->at(i)->getEnd();
+                            QVector3D vec = list->at(i).getEnd();
                             m_toolDrawer->setToolPosition(vec);
                         }
 
                         foreach (int i, drawnLines) {
-                            list->at(i)->setIsDrawn(true);
+                            list->operator[](i).setIsDrawn(true);
                         }
                         if (!drawnLines.isEmpty()) m_currentDrawer->update(drawnLines);
                     } else {
-                        foreach (LineSegment* s, *list) {
-                            if (!qIsNaN(s->getEnd().length())) {
-                                m_toolDrawer->setToolPosition(s->getEnd());
+                        for (const LineSegment &s : *list) {
+                            if (!qIsNaN(s.getEnd().length())) {
+                                m_toolDrawer->setToolPosition(s.getEnd());
                                 break;
                             }
                         }
@@ -3182,8 +3217,9 @@ void frmMain::onConnectionConnected()
 
     updateControlsState();
 
-    QTimer::singleShot(1000, [this]()
+    QTimer::singleShot(1000, this, [this, connection = QPointer<Connection>(m_currentConnection)]()
     {
+        if (!connection || !connection->isConnected()) return;
         if (m_marlinProtocol) {
             initializeMarlinConnection();
             return;
@@ -3382,7 +3418,7 @@ void frmMain::onTableCutLines()
         QStringList lines;
 
         for (int i = firstRow.row(); i < firstRow.row() + rowsCount; i++)
-            lines.append(m_currentModel->data().at(i).command);
+            lines.append(m_currentModel->commandAt(i));
 
         QApplication::clipboard()->setText(lines.join('\n'));
 
@@ -3424,7 +3460,7 @@ void frmMain::onTableCopyLines()
         QStringList lines;
 
         for (int i = firstRow.row(); i < firstRow.row() + rowsCount; i++)
-            lines.append(m_currentModel->data().at(i).command);
+            lines.append(m_currentModel->commandAt(i));
 
         QApplication::clipboard()->setText(lines.join('\n'));
     }
@@ -3558,24 +3594,23 @@ void frmMain::onTableCurrentChanged(const QModelIndex &idx1, const QModelIndex &
         return;
 
     GcodeViewParse *parser = m_currentDrawer->viewParser();
-    QList<LineSegment*> *list = parser->getLineSegments();
-    QVector<QList<int>> *lineIndexes = parser->getLineSegmentIndexes();
+    QVector<LineSegment> *list = parser->getLineSegments();
 
     // Update selection marker
     if (row1 >= 0)
     {
         int line = m_currentModel->data().at(row1).line;
 
-        if (line > 0 && line < lineIndexes->count() && !lineIndexes->at(line).isEmpty())
+        if (line > 0 && parser->hasLineSegments(line))
         {
-            LineSegment* ls = list->at(lineIndexes->at(line).last());
+            const LineSegment &ls = list->at(parser->lineSegmentRangeEnd(line) - 1);
 
-            QVector3D pos = ls->getEnd();
+            QVector3D pos = ls.getEnd();
             m_selectionDrawer->setPosition(m_codeDrawer->getIgnoreZ() ? QVector3D(pos.x(), pos.y(), 0) : pos);
             m_selectionDrawer->setVisible(true);
             m_selectionDrawer->update();
 
-            ui->glwVisualizer->setCursorPos(ls->modelEnd());
+            ui->glwVisualizer->setCursorPos(ls.modelEnd());
         }
         else
         {
@@ -3588,7 +3623,7 @@ void frmMain::onTableCurrentChanged(const QModelIndex &idx1, const QModelIndex &
         if (!m_currentDrawer->geometryUpdated())
         {
             for (int i = 0; i < list->count(); i++) {
-                list->at(i)->setIsDrawn(list->at(i)->getLineNumber() <= m_currentModel->data().at(row1).line);
+                list->operator[](i).setIsDrawn(list->at(i).getLineNumber() <= m_currentModel->data().at(row1).line);
             }
         }
         else
@@ -3600,8 +3635,8 @@ void frmMain::onTableCurrentChanged(const QModelIndex &idx1, const QModelIndex &
 
             QList<int> indexes;
             for (int i = lineFirst + 1; i <= lineLast; i++) {
-                foreach (int l, lineIndexes->at(i)) {
-                    list->at(l)->setIsDrawn(row1 > row2);
+                for (int l = parser->lineSegmentRangeBegin(i); l < parser->lineSegmentRangeEnd(i); l++) {
+                    list->operator[](l).setIsDrawn(row1 > row2);
                     indexes.append(l);
                 }
             }
@@ -3618,8 +3653,7 @@ void frmMain::onTableSelectionChanged(const QItemSelection &selected, const QIte
         return;
 
     GcodeViewParse *parser = m_currentDrawer->viewParser();
-    QList<LineSegment*> *list = parser->getLineSegments();
-    QVector<QList<int>> *lineIndexes = parser->getLineSegmentIndexes();
+    QVector<LineSegment> *list = parser->getLineSegments();
     QList<int> indexes;
 
     auto updateRangeSelection = [=, &indexes] (const QItemSelectionRange &range, bool isSelected)
@@ -3633,9 +3667,9 @@ void frmMain::onTableSelectionChanged(const QItemSelection &selected, const QIte
 
             if (line >= 0)
             {
-                foreach (auto &l, lineIndexes->at(line))
+                for (int l = parser->lineSegmentRangeBegin(line); l < parser->lineSegmentRangeEnd(line); l++)
                 {
-                    list->at(l)->setIsHighlight(isSelected);
+                    list->operator[](l).setIsHighlight(isSelected);
                     indexes.append(l);
                 }
             }
@@ -3703,11 +3737,11 @@ void frmMain::on_cmdFileSendFromLine_clicked()
     m_lastDrawnLineIndex = 0;
     m_probeIndex = -1;
 
-    QList<LineSegment*> *list = m_viewParser.getLineSegments();
+    QVector<LineSegment> *list = m_viewParser.getLineSegments();
 
     QList<int> indexes;
     for (int i = 0; i < list->count(); i++) {
-        list->at(i)->setIsDrawn(list->at(i)->getLineNumber() < m_currentModel->data().at(commandIndex).line);
+        list->operator[](i).setIsDrawn(list->at(i).getLineNumber() < m_currentModel->data().at(commandIndex).line);
         indexes.append(i);
     }
     m_codeDrawer->update(indexes);
@@ -5023,6 +5057,8 @@ void frmMain::loadPlugins()
         // Translation
         QString loc = m_settings->language();
         QString translationFileName = pluginsDir + p + "/translation_" + loc + ".qm";
+        if (!QFile::exists(translationFileName))
+            translationFileName = pluginsDir + p + "/translation_" + loc.left(2) + ".qm";
         if(QFile::exists(translationFileName)) {
             QTranslator *translator = new QTranslator();
             if (translator->load(translationFileName)) qApp->installTranslator(translator);
@@ -5423,6 +5459,7 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         return response;
     }
     if (path == "/api/v1/disconnect") {
+        qApp->setProperty("automationNoAutoConnect", true);
         if (m_currentConnection) m_currentConnection->disconnect();
         return automationStatus();
     }
@@ -5654,7 +5691,7 @@ void frmMain::sendCommands(QString commands, int tableIndex)
 void frmMain::sendNextFileCommands() {
     if (m_queue.length() > 0) return;
 
-    auto command = m_currentModel->data().at(m_fileCommandIndex).command;
+    auto command = m_currentModel->commandAt(m_fileCommandIndex);
     static QRegularExpression M230("(M0*2|M30|M0*6)(?!\\d)");
 
     while ((bufferLength() + command.length() + 1) <= BUFFERLENGTH
@@ -5669,14 +5706,14 @@ void frmMain::sendNextFileCommands() {
             m_currentModel->setData(m_currentModel->index(m_fileCommandIndex, 2), GCodeItem::Processed);
             m_fileProcessedCommandIndex = m_fileCommandIndex;
             m_fileCommandIndex++;
-            command = m_currentModel->data().at(m_fileCommandIndex).command;
+            command = m_currentModel->commandAt(m_fileCommandIndex);
             continue;
         }
 
         m_currentModel->setData(m_currentModel->index(m_fileCommandIndex, 2), GCodeItem::Sent);
         sendCommand(command, m_fileCommandIndex, m_settings->showProgramCommands());
         m_fileCommandIndex++;
-        command = m_currentModel->data().at(m_fileCommandIndex).command;
+        command = m_currentModel->commandAt(m_fileCommandIndex);
     }
 
     if (m_fileCommandIndex >= m_currentModel->rowCount() - 1 && m_commands.isEmpty()
@@ -5734,9 +5771,9 @@ void frmMain::updateParser()
 
         // Store args if none
         if (args.isEmpty()) {
-            stripped = GcodePreprocessorUtils::removeComment(m_currentModel->data().at(i).command);
+            stripped = GcodePreprocessorUtils::removeComment(m_currentModel->commandAt(i));
             args = GcodePreprocessorUtils::splitCommand(stripped);
-            m_currentModel->data()[i].args = args;
+            if (!m_currentModel->isLazy(i)) m_currentModel->data()[i].args = args;
         }
 
         // Add command to parser
@@ -5802,9 +5839,9 @@ void frmMain::updateParserInBackground()
 
             // Store args if none
             if (args.isEmpty()) {
-                stripped = GcodePreprocessorUtils::removeComment(m_currentModel->data().at(i).command);
+                stripped = GcodePreprocessorUtils::removeComment(m_currentModel->commandAt(i));
                 args = GcodePreprocessorUtils::splitCommand(stripped);
-                m_currentModel->data()[i].args = args;
+                if (!m_currentModel->isLazy(i)) m_currentModel->data()[i].args = args;
             }
 
             // Add command to parser
@@ -5916,6 +5953,47 @@ void frmMain::storeOffsetsVars(QString response)
 
 void frmMain::loadFile(QString fileName)
 {
+    {
+        QFile file(fileName);
+
+        if (!file.open(QIODevice::ReadOnly)) {
+            QMessageBox::critical(this, this->windowTitle(), tr("Can't open file:\n") + fileName);
+            return;
+        }
+    }
+
+    // Set filename
+    m_programFileName = fileName;
+
+    // Try to set up a lazy-backed load: line spans are recorded by a byte
+    // scan and command texts stay in the memory-mapped source file.
+    QVector<int> offsets, lengths;
+    QString error;
+    QSharedPointer<ProgramSource> source;
+
+    if (ProgramSource::scanLines(fileName, offsets, lengths, &error)) {
+        source = QSharedPointer<ProgramSource>(new ProgramSource());
+
+        if (!source->open(fileName, &error))
+            source.reset();
+    }
+
+    if (source) {
+        QSharedPointer<LoadSource> lines(new LoadSource);
+        lines->map = source;
+        lines->offsets = std::move(offsets);
+        lines->lengths = std::move(lengths);
+
+        loadFileLines(lines, lines->offsets.count());
+
+        return;
+    }
+
+    // Fall back to an eager load for files that can't be memory-mapped
+    // (UTF-16, non-UTF8, over 2 GB). Files that comfortably fit in RAM are
+    // decoded into a line list and go through the same parallel pipeline;
+    // larger ones are streamed line-by-line serially without keeping the
+    // whole file in memory.
     QFile file(fileName);
 
     if (!file.open(QIODevice::ReadOnly)) {
@@ -5923,25 +6001,57 @@ void frmMain::loadFile(QString fileName)
         return;
     }
 
-    // Set filename
-    m_programFileName = fileName;
+    static const qint64 LISTLOADMAX = 1024LL * 1024 * 1024;
 
-    // Prepare text stream
+    if (file.size() <= LISTLOADMAX) {
+        QList<QString> list = QTextStream(&file).readAll().split('\n');
+
+        // split() leaves the CR on CRLF lines; line-wise reads would drop it.
+        for (QString &line : list) {
+            if (line.endsWith('\r'))
+                line.chop(1);
+        }
+
+        QSharedPointer<LoadSource> lines(new LoadSource);
+        lines->list = list;
+
+        loadFileLines(lines, list.count());
+
+        return;
+    }
+
+    // Count lines with a fast byte scan for an accurate progress dialog.
+    int lineCount = 1;
+    QByteArray scanBuf;
+    scanBuf.resize(65536);
+    qint64 bytesRead;
+    while ((bytesRead = file.read(scanBuf.data(), scanBuf.size())) > 0)
+        lineCount += std::count(scanBuf.constData(), scanBuf.constData() + bytesRead, '\n');
+    file.seek(0);
+
     QTextStream textStream(&file);
-
-    // Read lines
-    QList<QString> data;
-    while (!textStream.atEnd())
-        data.append(textStream.readLine());
-
-    // Load lines
-    loadFile(data);
+    loadFileLinesStream([&textStream](QString &line, int &offset, int &length) -> bool {
+        if (textStream.atEnd())
+            return false;
+        offset = -1;
+        length = -1;
+        line = textStream.readLine();
+        return true;
+    }, lineCount);
 }
 
 void frmMain::loadFile(const QList<QString> &data)
 {
-    ensureParserUpdateNotRunning();
+    QSharedPointer<LoadSource> lines(new LoadSource);
+    lines->list = data;
 
+    loadFileLines(lines, data.count());
+}
+
+GcodeParser *frmMain::beginProgramLoad(QProgressDialog &progress, QByteArray &headerState,
+    int lineCount, const QSharedPointer<ProgramSource> &source)
+{
+    ensureParserUpdateNotRunning();
     // Reset tables
     clearTable();
     m_probeModel.clear();
@@ -5959,7 +6069,7 @@ void frmMain::loadFile(const QList<QString> &data)
     m_selectionDrawer->setVisible(false);
     ui->glwVisualizer->fitDrawable(m_codeDrawer);
     ui->glwVisualizer->setUpdatesEnabled(false);
-    updateProgramEstimatedTime(QList<LineSegment*>());
+    updateProgramEstimatedTime(QVector<LineSegment>());
 
     // Update interface
     ui->chkHeightMapUse->setChecked(false);
@@ -5971,7 +6081,7 @@ void frmMain::loadFile(const QList<QString> &data)
     m_programHeightmapTableHistoryManager->clear();
 
     // Reset tableview
-    QByteArray headerState = ui->tblProgram->horizontalHeader()->saveState();
+    headerState = ui->tblProgram->horizontalHeader()->saveState();
     ui->tblProgram->setModel(NULL);
 
     // Prepare parser
@@ -5983,63 +6093,25 @@ void frmMain::loadFile(const QList<QString> &data)
     // Block parser updates on table changes
     m_programLoading = true;
 
-    QString command;
-    QString stripped;
-    QString trimmed;
-    QList<QByteArray> args;
-    GCodeItem item;
-
     // Prepare model
     m_programModel.data().clear();
-    m_programModel.data().reserve(data.count());
+    m_programModel.setSource(source);
+    m_programModel.data().reserve(lineCount);
 
-    QProgressDialog progress(tr("Opening file..."), tr("Abort"), 0, data.count(), this);
     progress.setWindowModality(Qt::WindowModal);
     progress.setFixedSize(progress.sizeHint());
-    if (data.count() > PROGRESSMINLINES) {
+    if (lineCount > PROGRESSMINLINES) {
         progress.show();
         progress.setStyleSheet("QProgressBar {text-align: center; qproperty-format: \"\"}");
     }
 
-    for (auto i = 0; i < data.count(); i++)
-    {
-        command = data.at(i);
+    return gp;
+}
 
-        // Trim command
-        trimmed = command.trimmed();
-
-        if (!trimmed.isEmpty()) {
-            // Split command
-            stripped = GcodePreprocessorUtils::removeComment(command);
-            args = GcodePreprocessorUtils::splitCommand(stripped);
-
-            gp->addCommand(args);
-
-            item.command = trimmed.toUtf8();
-            item.command.squeeze();
-            item.state = GCodeItem::InQueue;
-            item.line = gp->getCommandNumber();
-            item.args = args;
-
-            m_programModel.data().append(item);
-        }
-
-        if (progress.isVisible() && (i % PROGRESSSTEP == 0))
-        {
-            progress.setValue(i);
-            qApp->processEvents();
-            if (progress.wasCanceled())
-                break;
-        }
-    }
-    progress.close();
-
+void frmMain::finishProgramLoad(const QByteArray &headerState)
+{
     m_programModel.insertRow(m_programModel.rowCount());
     m_programLoading = false;
-
-    m_viewParser.updateFromParser(gp, m_settings->arcPrecision(), m_settings->arcDegreeMode());
-
-    QtConcurrent::run([=] { delete gp; });
 
     updateProgramEstimatedTime(*m_viewParser.getLineSegments());
 
@@ -6064,6 +6136,196 @@ void frmMain::loadFile(const QList<QString> &data)
     updateControlsState();
 }
 
+void frmMain::loadFileLines(QSharedPointer<LoadSource> lines, int lineCount)
+{
+    const bool lazy = !lines->map.isNull();
+
+    QProgressDialog progress(tr("Opening file..."), tr("Abort"), 0, lineCount, this);
+    QByteArray headerState;
+    GcodeParser *gp = beginProgramLoad(progress, headerState, lineCount, lines->map);
+
+    // Decoding and tokenizing of lines run in parallel on worker threads;
+    // the stateful parser (modal state, command numbers) and the table
+    // append stay serial and consume parsed chunks in file order.
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    std::atomic_int rowsLoaded(0);
+
+    // Publish as the parser-update future so any other parser user waits
+    // for the load via ensureParserUpdateNotRunning().
+    m_updateParserFuture = QtConcurrent::run([this, lines, lineCount, lazy, gp, cancel, &rowsLoaded] {
+        struct ParsedLine {
+            QString trimmed;
+            QList<QByteArray> args;
+            int offset = -1;
+            int length = 0;
+            bool keep = false;
+        };
+
+        QThreadPool pool;
+        pool.setMaxThreadCount(qMax(1, QThread::idealThreadCount() - 1));
+
+        const int chunkSize = 16384;
+        const int chunkCount = lineCount > 0 ? (lineCount + chunkSize - 1) / chunkSize : 0;
+
+        const auto produce = [lines, cancel](int first, int last) {
+            QVector<ParsedLine> out;
+            out.reserve(last - first);
+
+            for (int r = first; r < last; r++) {
+                if (cancel->load(std::memory_order_relaxed))
+                    break;
+
+                const QString text = lines->map ?
+                    lines->map->lineText(lines->offsets.at(r), lines->lengths.at(r)) : lines->list.at(r);
+
+                ParsedLine pl;
+                pl.trimmed = text.trimmed();
+                pl.keep = !pl.trimmed.isEmpty();
+                if (pl.keep)
+                    pl.args = GcodePreprocessorUtils::splitCommand(GcodePreprocessorUtils::removeComment(text));
+                if (lines->map) {
+                    pl.offset = lines->offsets.at(r);
+                    pl.length = lines->lengths.at(r);
+                }
+                out.append(pl);
+            }
+            return out;
+        };
+
+        QVector<QFuture<QVector<ParsedLine>>> futs;
+        futs.resize(chunkCount);
+
+        const auto submit = [&](int chunk) {
+            const int first = chunk * chunkSize;
+            futs[chunk] = QtConcurrent::run(&pool, produce, first, qMin(lineCount, first + chunkSize));
+        };
+
+        if (chunkCount > 0)
+            submit(0);
+        if (chunkCount > 1)
+            submit(1);
+
+        GCodeItem item;
+        int i = 0;
+
+        for (int c = 0; c < chunkCount; c++) {
+            if (cancel->load(std::memory_order_relaxed))
+            {
+                // Drop the parsed chunk to release worker threads to cancel.
+                futs[c].cancel();
+                continue;
+            }
+            if (c + 2 < chunkCount)
+                submit(c + 2);
+
+            QVector<ParsedLine> chunk = futs[c].result();
+
+            for (const ParsedLine &pl : chunk) {
+                if (pl.keep) {
+                    gp->addCommand(pl.args);
+
+                    if (lazy && pl.offset >= 0) {
+                        // Text stays in the source file; only the span is stored.
+                        item.command = QByteArray();
+                        item.srcOffset = pl.offset;
+                        item.srcLength = pl.length;
+                    } else {
+                        item.command = pl.trimmed.toUtf8();
+                        item.command.squeeze();
+                        item.srcOffset = -1;
+                        item.srcLength = -1;
+                    }
+                    item.state = GCodeItem::InQueue;
+                    item.line = gp->getCommandNumber();
+                    m_programModel.data().append(item);
+                }
+                i++;
+            }
+            rowsLoaded.store(i, std::memory_order_relaxed);
+        }
+
+        pool.waitForDone();
+
+        // Rebuild visualizer data on the worker thread as well (the same
+        // pattern as background parser updates).
+        m_viewParser.updateFromParser(gp, m_settings->arcPrecision(), m_settings->arcDegreeMode(),
+            [cancel]() { return cancel->load(std::memory_order_relaxed); });
+
+        QtConcurrent::run([gp] { delete gp; });
+
+        return i;
+    });
+
+    while (m_updateParserFuture.isRunning()) {
+        QThread::msleep(20);
+        if (progress.isVisible()) {
+            progress.setValue(qMin(rowsLoaded.load(std::memory_order_relaxed), lineCount));
+            qApp->processEvents();
+            if (progress.wasCanceled())
+                cancel->store(true, std::memory_order_relaxed);
+        }
+    }
+    m_updateParserFuture.waitForFinished();
+    progress.close();
+
+    finishProgramLoad(headerState);
+}
+
+void frmMain::loadFileLinesStream(std::function<bool(QString &, int &, int &)> nextLine, int lineCount)
+{
+    QProgressDialog progress(tr("Opening file..."), tr("Abort"), 0, lineCount, this);
+    QByteArray headerState;
+    GcodeParser *gp = beginProgramLoad(progress, headerState, lineCount, QSharedPointer<ProgramSource>());
+
+    QString command;
+    int srcOffset = -1, srcLength = -1;
+    QString stripped;
+    QString trimmed;
+    QList<QByteArray> args;
+    GCodeItem item;
+    int i = 0;
+
+    while (nextLine(command, srcOffset, srcLength))
+    {
+        // Trim command
+        trimmed = command.trimmed();
+
+        if (!trimmed.isEmpty()) {
+            // Split command
+            stripped = GcodePreprocessorUtils::removeComment(command);
+            args = GcodePreprocessorUtils::splitCommand(stripped);
+
+            gp->addCommand(args);
+
+            item.command = trimmed.toUtf8();
+            item.command.squeeze();
+            item.srcOffset = -1;
+            item.srcLength = -1;
+            item.state = GCodeItem::InQueue;
+            item.line = gp->getCommandNumber();
+
+            m_programModel.data().append(item);
+        }
+
+        i++;
+
+        if (progress.isVisible() && (i % PROGRESSSTEP == 0))
+        {
+            progress.setValue(i);
+            qApp->processEvents();
+            if (progress.wasCanceled())
+                break;
+        }
+    }
+    progress.close();
+
+    m_viewParser.updateFromParser(gp, m_settings->arcPrecision(), m_settings->arcDegreeMode());
+
+    QtConcurrent::run([=] { delete gp; });
+
+    finishProgramLoad(headerState);
+}
+
 bool frmMain::saveChanges(bool heightMapMode)
 {
     if ((!heightMapMode && m_fileChanged)) {
@@ -6085,7 +6347,7 @@ bool frmMain::saveChanges(bool heightMapMode)
             updateRecentFilesMenu(); // Restore g-code files recent menu
         }
 
-        m_fileChanged = false;
+        m_heightMapChanged = false;
     }
 
     return true;
@@ -6093,21 +6355,56 @@ bool frmMain::saveChanges(bool heightMapMode)
 
 bool frmMain::saveProgramToFile(QString fileName, GCodeTableModel *model)
 {
-    QFile file(fileName);
-    QDir dir;
-
-    if (file.exists()) dir.remove(file.fileName());
+    QSaveFile file(fileName);
     if (!file.open(QIODevice::WriteOnly)) return false;
 
     QTextStream textStream(&file);
-
     for (int i = 0; i < model->rowCount() - 1; i++) {
-        textStream << model->data().at(i).command << "\r\n";
+        textStream << model->commandAt(i) << "\r\n";
     }
+    textStream.flush();
+    if (textStream.status() != QTextStream::Ok) return false;
 
-    file.close();
+    // Windows cannot replace the source while its mapping is open.
+    // Preserve the text in the model even if the final rename fails.
+    model->materializeAll();
+    if (!file.commit()) return false;
+
+    // Rows are now 1:1 with the freshly written file; drop materialized
+    // texts back onto the file and re-anchor the lazy spans.
+    if (model == &m_programModel)
+        reanchorProgramSource(fileName);
 
     return true;
+}
+
+void frmMain::reanchorProgramSource(const QString &fileName)
+{
+    QVector<int> offsets, lengths;
+    QString error;
+
+    if (!ProgramSource::scanLines(fileName, offsets, lengths, &error))
+        return;
+
+    QSharedPointer<ProgramSource> source(new ProgramSource());
+
+    if (!source->open(fileName, &error))
+        return;
+
+    QList<GCodeItem> &items = m_programModel.data();
+
+    // Saved file lines must match program rows exactly.
+    if (offsets.count() != items.count() - 1)
+        return;
+
+    m_programModel.setSource(source);
+
+    for (int i = 0; i < items.count() - 1; i++) {
+        items[i].command = QByteArray();
+        items[i].args = QList<QByteArray>();
+        items[i].srcOffset = offsets[i];
+        items[i].srcLength = lengths[i];
+    }
 }
 
 void frmMain::loadHeightMap(QString fileName)
@@ -6265,7 +6562,7 @@ void frmMain::newFile()
     m_codeDrawer->update();
     m_currentDrawer = m_codeDrawer;
     ui->glwVisualizer->fitDrawable();
-    updateProgramEstimatedTime(QList<LineSegment*>());
+    updateProgramEstimatedTime(QVector<LineSegment>());
 
     // Update interface
     m_programFileName = "";
@@ -6396,8 +6693,9 @@ void frmMain::updateControlsState() {
     ui->cmdFileAbort->setEnabled(m_senderState != SenderStopped && m_senderState != SenderStopping && !m_sdRun);
     ui->mnuRecent->setEnabled((m_senderState == SenderStopped) && ((m_recentFiles.count() > 0 && !m_heightMapMode)
                                                       || (m_recentHeightmaps.count() > 0 && m_heightMapMode)));
-    ui->actFileSave->setEnabled(m_programModel.rowCount() > 1);
-    ui->actFileSaveAs->setEnabled(m_programModel.rowCount() > 1);
+    // In heightmap mode Save/Save As act on the map, so gate them on the map itself.
+    ui->actFileSave->setEnabled(m_heightMapMode ? m_heightMapModel.rowCount() > 0 : m_programModel.rowCount() > 1);
+    ui->actFileSaveAs->setEnabled(m_heightMapMode ? m_heightMapModel.rowCount() > 0 : m_programModel.rowCount() > 1);
 
     ui->tblProgram->setEditTriggers((m_senderState != SenderStopped || m_sdRun) ? QAbstractItemView::NoEditTriggers :
         QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed);
@@ -6448,6 +6746,15 @@ void frmMain::updateControlsState() {
     ui->grpProgram->setProperty("overrided", m_heightMapMode);
     style()->unpolish(ui->grpProgram);
     ui->grpProgram->ensurePolished();
+
+    // The File menu items act on different documents depending on the mode;
+    // name the target document in the labels to keep the mode explicit.
+    ui->actFileNew->setText(m_heightMapMode ? tr("&New heightmap") : tr("&New"));
+    ui->actFileOpen->setText(m_heightMapMode ? tr("&Open heightmap...") : tr("&Open"));
+    ui->actFileReload->setText(m_heightMapMode ? tr("&Reload heightmap") : tr("&Reload"));
+    ui->actFileSave->setText(m_heightMapMode ? tr("&Save heightmap") : tr("&Save"));
+    ui->actFileSaveAs->setText(m_heightMapMode ? tr("Save heightmap &as...") : tr("Save &as..."));
+    ui->mnuRecent->setTitle(m_heightMapMode ? tr("Recent &heightmaps") : tr("&Recent files"));
 
     ui->cboJogStep->setEditable(!ui->chkKeyboardControl->isChecked());
     ui->cboJogFeed->setEditable(!ui->chkKeyboardControl->isChecked());
@@ -6613,7 +6920,8 @@ bool frmMain::updateHeightMapGrid()
     m_probeModel.clear();
     m_probeModel.insertRow(0);
 
-    m_probeModel.setData(m_probeModel.index(m_probeModel.rowCount() - 1, 1), QString("G21G90F%1")
+    // G94: probe feed is always units/min; do not let a leftover G93 speed it up (issue #730)
+    m_probeModel.setData(m_probeModel.index(m_probeModel.rowCount() - 1, 1), QString("G21G90G94F%1")
                         .arg(ui->txtHeightMapProbeFeed->value()));
     m_probeModel.setData(m_probeModel.index(m_probeModel.rowCount() - 1, 1), QString("G0X%1Y%2")
                         .arg(ui->txtHeightMapOriginX->value())
@@ -6935,10 +7243,13 @@ bool frmMain::dataIsEnd(QString data) {
 }
 
 bool frmMain::dataIsReset(QString data) {
-    return QRegExp("^GRBL|GCARVIN\\s\\d\\.\\d.").indexIn(data.toUpper()) != -1;
+    // Reset banner must carry a version number ("Grbl 1.1f ...", "GrblHAL 1.1 ..."):
+    // some forks print extra banner lines like "Grbl for ARM32", and treating those
+    // as a reset drops the pending command queue (issue #731).
+    return QRegExp("^GRBL(HAL)?\\s+v?\\d\\.\\d|GCARVIN\\s\\d\\.\\d.").indexIn(data.toUpper()) != -1;
 }
 
-void frmMain::updateProgramEstimatedTime(const QList<LineSegment*> &lines)
+void frmMain::updateProgramEstimatedTime(const QVector<LineSegment> &lines)
 {
     ensureProgramEstimatedTimeUpdateNotRunning();
 
@@ -7007,9 +7318,9 @@ void frmMain::ensureProgramEstimatedTimeUpdateNotRunning()
     }
 }
 
-QList<LineSegment*> frmMain::subdivideSegment(LineSegment* segment)
+QVector<LineSegment> frmMain::subdivideSegment(LineSegment &segment)
 {
-    QList<LineSegment*> list;
+    QVector<LineSegment> list;
 
     QRectF borderRect = borderRectFromTextboxes();
 
@@ -7018,9 +7329,9 @@ QList<LineSegment*> frmMain::subdivideSegment(LineSegment* segment)
 
     double length;
 
-    QVector3D vec = segment->getEnd() - segment->getStart();
+    QVector3D vec = segment.getEnd() - segment.getStart();
 
-    if (qIsNaN(vec.length())) return QList<LineSegment*>();
+    if (qIsNaN(vec.length())) return QVector<LineSegment>();
 
     if (fabs(vec.x()) / fabs(vec.y()) < interpolationStepX / interpolationStepY) length = interpolationStepY / (vec.y() / vec.length());
     else length = interpolationStepX / (vec.x() / vec.length());
@@ -7028,26 +7339,26 @@ QList<LineSegment*> frmMain::subdivideSegment(LineSegment* segment)
     length = fabs(length);
 
     if (qIsNaN(length)) {
-        return QList<LineSegment*>();
+        return QVector<LineSegment>();
     }
 
     QVector3D seg = vec.normalized() * length;
     // int count = trunc(vec.length() / length);
     int count = (vec.length() / length);
 
-    if (count == 0) return QList<LineSegment*>();
+    if (count == 0) return QVector<LineSegment>();
 
     for (int i = 0; i < count; i++) {
-        LineSegment* line = new LineSegment(segment);
-        line->setStart(i == 0 ? segment->getStart() : list[i - 1]->getEnd());
-        line->setEnd(line->getStart() + seg);
+        LineSegment line(&segment);
+        line.setStart(i == 0 ? segment.getStart() : list[i - 1].getEnd());
+        line.setEnd(line.getStart() + seg);
         list.append(line);
     }
 
-    if (list.count() > 0 && list.last()->getEnd() != segment->getEnd()) {
-        LineSegment* line = new LineSegment(segment);
-        line->setStart(list.last()->getEnd());
-        line->setEnd(segment->getEnd());
+    if (list.count() > 0 && list.last().getEnd() != segment.getEnd()) {
+        LineSegment line(&segment);
+        line.setStart(list.last().getEnd());
+        line.setEnd(segment.getEnd());
         list.append(line);
     }
 
@@ -7221,9 +7532,9 @@ void frmMain::completeTransfer()
 {
     // Shadow last segment
     GcodeViewParse *parser = m_currentDrawer->viewParser();
-    QList<LineSegment*> *list = parser->getLineSegments();
+    QVector<LineSegment> *list = parser->getLineSegments();
     if (m_lastDrawnLineIndex < list->count()) {
-        list->at(m_lastDrawnLineIndex)->setIsDrawn(true);
+        list->operator[](m_lastDrawnLineIndex).setIsDrawn(true);
         m_currentDrawer->update(QList<int>() << m_lastDrawnLineIndex);
     }
 
@@ -7257,70 +7568,71 @@ QString frmMain::getLineInitCommands(int row)
     QString commands;
 
     GcodeViewParse *parser = m_currentDrawer->viewParser();
-    QList<LineSegment*> *list = parser->getLineSegments();
-    QVector<QList<int>> *lineIndexes = parser->getLineSegmentIndexes();
+    QVector<LineSegment> *list = parser->getLineSegments();
 
     int lineNumber = m_currentModel->data().at(commandIndex).line;
-    if (lineNumber < 0) {
+    if (lineNumber < 0 || !parser->hasLineSegments(lineNumber)) {
         return "";
     }
 
-    LineSegment* firstSegment = list->at(lineIndexes->at(lineNumber).first());
-    LineSegment* lastSegment = list->at(lineIndexes->at(lineNumber).last());
-    LineSegment* feedSegment = lastSegment;
-    LineSegment* preFirstSegment = firstSegment;
+    int firstIdx = parser->lineSegmentRangeBegin(lineNumber);
+    int lastIdx = parser->lineSegmentRangeEnd(lineNumber) - 1;
 
-    int segmentIndex = list->indexOf(feedSegment);
-    while (feedSegment->isFastTraverse() && segmentIndex > 0) feedSegment = list->at(--segmentIndex);
-    segmentIndex = list->indexOf(firstSegment);
-    if (segmentIndex > 0) preFirstSegment = list->at(--segmentIndex);
+    int feedIdx = lastIdx;
+    while (list->at(feedIdx).isFastTraverse() && feedIdx > 0) feedIdx--;
+    int preFirstIdx = firstIdx > 0 ? firstIdx - 1 : firstIdx;
 
-    commands.append(QString("M3 S%1\n").arg(qMax<double>(lastSegment->getSpindleSpeed(), ui->slbSpindle->value())));
+    const LineSegment &firstSegment = list->at(firstIdx);
+    const LineSegment &lastSegment = list->at(lastIdx);
+    const LineSegment &feedSegment = list->at(feedIdx);
+    const LineSegment &preFirstSegment = list->at(preFirstIdx);
+
+    commands.append(QString("M3 S%1\n").arg(qMax<double>(lastSegment.getSpindleSpeed(), ui->slbSpindle->value())));
 
     if (m_settings->axisAEnabled() && parser->axisRotationUsed(GcodeViewParse::RotationAxisA)) {
         QMatrix4x4 rotation;
 
-        if (!qIsNaN(preFirstSegment->axesEnd().x()))
-            rotation.rotate(preFirstSegment->axesEnd().x(),
+        if (!qIsNaN(preFirstSegment.axesEnd().x()))
+            rotation.rotate(preFirstSegment.axesEnd().x(),
                 Util::rotationVector(m_settings->axisAX() ? Util::RotationVectorX : Util::RotationVectorY));
 
-        QVector3D rotated = rotation * firstSegment->getStart();
+        QVector3D rotated = rotation * firstSegment.getStart();
 
-        if (!qIsNaN(rotated.x()) || !qIsNaN(rotated.y()) || !qIsNaN(firstSegment->axesEnd().x())) {
+        if (!qIsNaN(rotated.x()) || !qIsNaN(rotated.y()) || !qIsNaN(firstSegment.axesEnd().x())) {
             commands.append(QString("G21 G90 G0%1%2%3\n")
                 .arg(optArg("X", rotated.x(), 0, 'f', 4))
                 .arg(optArg("Y", rotated.y(), 0, 'f', 4))
-                .arg(optArg("A", firstSegment->axesEnd().x(), 0, 'f', 4)));
+                .arg(optArg("A", firstSegment.axesEnd().x(), 0, 'f', 4)));
         }
 
-        if (!qIsNaN(firstSegment->getStart().z())) {
+        if (!qIsNaN(firstSegment.getStart().z())) {
             commands.append(QString("G1 Z%1 F%2\n")
                 .arg(rotated.z(), 0, 'f', 4)
-                .arg(feedSegment->getSpeed()));
+                .arg(feedSegment.getSpeed()));
         }
     } else {
-        if (!qIsNaN(firstSegment->getStart().x()) || !qIsNaN(firstSegment->getStart().y())) {
+        if (!qIsNaN(firstSegment.getStart().x()) || !qIsNaN(firstSegment.getStart().y())) {
             commands.append(QString("G21 G90 G0%1%2\n")
-                .arg(optArg("X", firstSegment->getStart().x()))
-                .arg(optArg("Y", firstSegment->getStart().y())));
+                .arg(optArg("X", firstSegment.getStart().x()))
+                .arg(optArg("Y", firstSegment.getStart().y())));
         }
 
-        if (!qIsNaN(firstSegment->getStart().z())) {
+        if (!qIsNaN(firstSegment.getStart().z())) {
             commands.append(QString("G1 Z%1 F%2\n")
-                .arg(firstSegment->getStart().z())
-                .arg(feedSegment->getSpeed()));
+                .arg(firstSegment.getStart().z())
+                .arg(feedSegment.getSpeed()));
         }
     }
 
     commands.append(QString("%1 %2 %3 F%4")
-        .arg(lastSegment->isMetric() ? "G21" : "G20")
-        .arg(lastSegment->isAbsolute() ? "G90" : "G91")
-        .arg(lastSegment->isFastTraverse() ? "G0" : "G1")
-        .arg(lastSegment->isMetric() ? feedSegment->getSpeed() : feedSegment->getSpeed() / 25.4));
+        .arg(lastSegment.isMetric() ? "G21" : "G20")
+        .arg(lastSegment.isAbsolute() ? "G90" : "G91")
+        .arg(lastSegment.isFastTraverse() ? "G0" : "G1")
+        .arg(lastSegment.isMetric() ? feedSegment.getSpeed() : feedSegment.getSpeed() / 25.4));
 
-    if (lastSegment->isArc()) {
-        commands.append(lastSegment->plane() == PointSegment::XY ? "G17" :
-                lastSegment->plane() == PointSegment::ZX ? "G18" : "G19");
+    if (lastSegment.isArc()) {
+        commands.append(lastSegment.plane() == PointSegment::XY ? "G17" :
+                lastSegment.plane() == PointSegment::ZX ? "G18" : "G19");
     }
 
     return commands;
@@ -7328,23 +7640,30 @@ QString frmMain::getLineInitCommands(int row)
 
 void frmMain::processSettingsResponse(QString response)
 {
-    static QRegExp gs("\\$(\\d+)\\=([^;]+)\\; ");
+    // Firmware replies to $$ in one of two formats: "$130=300.000" (Grbl 1.1, grblHAL,
+    // FluidNC) or "$130=300.000 (x max travel, mm)" (Grbl 0.9 and forks with the
+    // description strings re-enabled). The response is joined into a single string with
+    // "; " separators, so capture only the value: it ends at whitespace, ';', or '('.
+    static QRegExp gs("\\$(\\d+)[ \\t]*=[ \\t]*([^ \\t\\r\\n;()]+)");
     QMap<int, float> set;
     int p = 0;
 
     while ((p = gs.indexIn(response, p)) != -1) {
-        set[gs.cap(1).toInt()] = gs.cap(2).toFloat();
+        bool ok = false;
+        const float value = gs.cap(2).toFloat(&ok);
+        if (ok && qIsFinite(value)) set[gs.cap(1).toInt()] = value;
         p += gs.matchedLength();
     }
-    if (set.keys().contains(13)) m_settings->setUnits(set[13]);
-    if (set.keys().contains(20)) m_settings->setSoftLimitsEnabled(set[20]);
-    if (set.keys().contains(22)) {
+    if (set.contains(13)) m_settings->setUnits(set[13]);
+    if (set.contains(20)) m_settings->setSoftLimitsEnabled(set[20]);
+    if (set.contains(22)) {
         m_settings->setHomingEnabled(set[22]);
         m_machineBoundsDrawer->setVisible(set[22]);
     }
-    if (set.keys().contains(110)) m_settings->setRapidSpeed(set[110]);
-    if (set.keys().contains(120)) m_settings->setAcceleration(set[120]);
-    if (set.keys().contains(130) && set.keys().contains(131) && set.keys().contains(132)) {
+    if (set.contains(110)) m_settings->setRapidSpeed(set[110]);
+    if (set.contains(120)) m_settings->setAcceleration(set[120]);
+    if (set.contains(130) && set.contains(131) && set.contains(132)
+            && set[130] > 0 && set[131] > 0 && set[132] > 0) {
         m_settings->setMachineBounds(QVector3D(
             m_settings->referenceXPlus() ? -set[130] : set[130],
             m_settings->referenceYPlus() ? -set[131] : set[131],

@@ -14,7 +14,7 @@ Marlin, лазером и ЧПУ. Оригинальный Candle остаётс
   открытия G-code, чтения состояния и безопасного управления тестовым стендом.
   Он рассчитан на интеграцию с ИИ и машинным зрением; API не доступен из сети.
   Подробнее: [AUTOMATION.md](AUTOMATION.md).
-- **Qt 6.11.** Сборка переведена на актуальный Qt 6.11.2 без QtScript/Qt 5;
+- **Qt 6.12.** Сборка переведена на актуальный Qt 6.12.1 без QtScript/Qt 5;
   пользовательские команды реализованы нативно и настраиваются из интерфейса.
 
 Candle
@@ -32,7 +32,7 @@ Supported functions:
 System requirements for running "Candle":
 -------------------
 * Windows/Linux (Ubuntu)/macOS/Raspberry Pi OS (Trixie)
-* CPU with SSE2 instruction set support
+* CPU with SSE2 instruction set support on x86, or an ARM CPU (including Apple silicon on macOS)
 * Graphics card with OpenGL 2.0 support
 * 120 MB free storage space
 
@@ -48,6 +48,26 @@ Nightly build versions:
 
 * [Nightly](https://github.com/Denvi/Candle/releases/tag/nightly)
 
+AI agents automation (MCP)
+----------
+Candle embeds a minimal MCP (Model Context Protocol) server over HTTP (127.0.0.1 only),
+disabled by default:
+
+```
+candle --mcp                # endpoint at http://127.0.0.1:8765/mcp
+candle --mcp-port 9000      # custom port
+candle --mcp-allow-motion   # unlock gcode_send/jog/motion_control/job_control
+```
+
+Tools exposed: machine_state (with a modalDialog signal when a popup blocks the main
+window), console_tail, status_report, grbl_query (print queries only; use status_report
+for the '?' real-time report), gcode_send, jog, motion_control,
+job_control, file_load, program_summary, program_lines, ui_tree, ui_click (by objectName
+or dialog button text), ui_set, message_box (inspect/dismiss blocking message popups),
+action_list, action_trigger, screenshot. Motion tools are
+locked unless --mcp-allow-motion is given; screenshots include the visualizer and any
+open dialogs. The endpoint is plain JSON-RPC, so scripts/CI can use it without an MCP client.
+
 Previous versions:
 
 For GRBL v1.1 firmware
@@ -60,84 +80,27 @@ For GRBL v0.9 and below
 * Windows: [candle_1.0.11.zip](https://github.com/Denvi/Candle/releases/download/v1.0/Candle_1.0.11.zip)
 * Linux: [candle_1.0.11.tar.gz](https://github.com/Denvi/Candle/releases/download/v1.0/Candle_1.0.11.tar.gz)
 
-Build instructions (Windows)
+Build instructions
 ------------------
 
-* Install cmake
-* Install vcpkg
+Use CMake 3.21 or newer and Qt 6.12.1 with Qt Multimedia, Qt Serial Port,
+Qt WebSockets, Qt 5 Compatibility Module and Qt Tools. The Windows preset
+uses MSVC 2022 x64. Override the SDK path with `-DCMAKE_PREFIX_PATH` if needed.
 
-```
-git clone https://github.com/microsoft/vcpkg.git
-vcpkg\bootstrap-vcpkg.bat
-```
-
-* Set environment variable
-
-```
-CMAKE_TOOLCHAIN_FILE={PATH_TO_VCPKG}/scripts/buildsystems/vcpkg.cmake
+```powershell
+cmake --preset windows-x64-qt6-release
+cmake --build --preset windows-x64-qt6-release --parallel 4
+cmake --install build-qt6 --config Release
 ```
 
-* Get Candle sources
+The portable folder `build-qt6/Candle` includes the GUI, console executable,
+Qt dependencies, translations and help. Use `candle-cli --mcp` to run headless
+with the local HTTP API and MCP. The console starts disconnected by default.
 
-```
-git clone https://github.com/Denvi/Candle.git
-cd Candle
-```
-
-* Install packages
-
-```
-vcpkg install
-```
-
-* Build and install
-
-```
-mkdir build; cd build
-cmake .. -DCMAKE_INSTALL_PREFIX="$(pwd)/Candle"
-cmake --build . --config=Release
-cmake --install .
-```
-
-Executable can be found in `build/Candle` directory.
-
-Build instructions (Ubuntu, Raspberry Pi OS Trixie, Fedora 43)
-------------------
-
-* Install packages
-
-For Ubuntu, Raspberry Pi OS Trixie users:
-
-```
-sudo apt update
-sudo apt install cmake build-essential qtbase5-dev libqt5serialport5-dev qtscript5-dev qttools5-dev libqt5websockets5-dev qtmultimedia5-dev
-```
-
-For Fedora users:
-
-```
-sudo dnf update
-sudo dnf group install development-tools
-sudo dnf install cmake qt5-qtbase-devel qt5-qtserialport-devel qt5-qtscript-devel qt5-qttools-static qt5-qttools-devel qt5-qtwebsockets-devel qt5-qtmultimedia-devel
-```
-
-* Get Candle sources
-
-```
-git clone https://github.com/Denvi/Candle.git
-cd Candle
-```
-
-* Build and install
-
-```
-mkdir build && cd build
-cmake .. -DCMAKE_INSTALL_PREFIX="~/programs/Candle"
-cmake --build . --config=Release
-cmake --install .
-```
-
-Executable can be found in `~/programs/Candle` directory.
+On Linux, set `CMAKE_PREFIX_PATH` to the Qt SDK and use `linux-x64-release`
+as the configure and build preset, then run `cmake --install build`.
+On macOS, use `osx-arm64-release` or `osx-x64-release`, then run
+`macdeployqt` on the installed Candle.app.
 
 Before creating new issue
 ------

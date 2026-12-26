@@ -19,6 +19,8 @@
 #include "logging/fileloghandler.h"
 #include "versionconfig.h"
 
+#include "automation/automationserver.h"
+
 #include "frmmain.h"
 
 void loadTranslationsForLocale(const QString &locale, QCoreApplication &app)
@@ -29,7 +31,7 @@ void loadTranslationsForLocale(const QString &locale, QCoreApplication &app)
     if (!dir.exists())
         return;
 
-    for (const QString &fileName : dir.entryList(QStringList{ "*_" + locale + ".qm" }, QDir::Files))
+    for (const QString &fileName : dir.entryList(QStringList{ "*_" + locale + ".qm", "*_" + locale + "_*.qm" }, QDir::Files))
     {
         auto tr = new QTranslator(&app);
 
@@ -60,7 +62,22 @@ int main(int argc, char *argv[])
     commandLine.addOption(apiPortOption);
     commandLine.addOption(noConnectOption);
     commandLine.addOption(connectOption);
+    commandLine.addOption({"mcp", "Enable the local MCP endpoint on port 8765 or a following port number."});
+    commandLine.addOption({"mcp-port", "Enable MCP on a custom loopback port.", "port"});
+    commandLine.addOption({"mcp-allow-motion", "Enable MCP motion commands."});
     commandLine.process(a);
+
+    quint16 mcpPort = 0;
+    if (commandLine.isSet("mcp-port") || commandLine.isSet("mcp")) {
+        const auto positional = commandLine.positionalArguments();
+        const QString port = commandLine.isSet("mcp-port") ? commandLine.value("mcp-port")
+            : positional.value(0, "8765");
+        mcpPort = port.toUShort();
+        if (!mcpPort) {
+            qCritical() << "Invalid MCP port";
+            return 2;
+        }
+    }
 
 #ifdef CANDLE_CONSOLE
     const bool headless = true;
@@ -113,6 +130,11 @@ int main(int argc, char *argv[])
 
     if (!headless)
         w.show();
+
+    if (mcpPort) {
+        AutomationServer *mcp = new AutomationServer(&w, mcpPort, commandLine.isSet("mcp-allow-motion"), &w);
+        mcp->start();
+    }
 
     return a.exec();
 }

@@ -31,7 +31,9 @@ QStringList DropWidget::saveState()
     QVBoxLayout *lo = static_cast<QVBoxLayout*>(layout());
 
     for (int i = 0; i < lo->count(); i++) {
-        QString n = lo->itemAt(i)->widget()->objectName();
+        auto *widget = lo->itemAt(i)->widget();
+        if (!widget) continue;
+        const QString n = widget->objectName();
         if (n.startsWith("grp")) sl << n;
     }
 
