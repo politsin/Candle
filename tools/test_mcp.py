@@ -18,6 +18,17 @@ import firmwaresim
 
 class DelayedController(firmwaresim.Handler):
     def command(self, cmd):
+        if cmd in ("G1 X5 F100", "G38.2 Z-1 F10"):
+            self.pending = cmd
+            return
+        if cmd == "$I" and getattr(self, "pending", None) == "G1 X5 F100":
+            self.pending = None
+            super().command(cmd)
+            self.send_lines([])
+            return
+        if cmd == "$#" and getattr(self, "pending", None) == "G38.2 Z-1 F10":
+            self.pending = None
+            self.send_lines(["[PRB:0.000,0.000,-0.200:1]"])
         if cmd == "G1 X10 F100":
             self.server.waiting.set()
             if not self.server.release.wait(10):
@@ -70,8 +81,8 @@ def check(executable, server, directory, connection):
     def status():
         return request(base + "status")
 
-    def tool_data(name):
-        return json.loads(call(name)["content"][0]["text"])
+    def tool_data(name, **arguments):
+        return json.loads(call(name, **arguments)["content"][0]["text"])
 
     program = directory / "active.nc"
     program.write_text("G21\nG90\nG1 X10 F100\nM30\n")
@@ -87,6 +98,14 @@ def check(executable, server, directory, connection):
         wait_for(lambda: status()["ready"] and status()["device_state"] == "Idle")
         for _ in range(2):
             assert not call("status_report")["isError"]
+        # A print query may finish ahead of a buffered move. Conversely, a
+        # standalone PRB belongs to the probe, even with $# pending.
+        assert not call("gcode_send", command="G1 X5 F100", waitMs=0)["isError"]
+        assert any("[VER:" in line for line in tool_data("grbl_query", command="$I"))
+        assert not call("gcode_send", command="G38.2 Z-1 F10", waitMs=0)["isError"]
+        offsets = tool_data("grbl_query", command="$#")
+        assert any("G54" in line for line in offsets)
+        assert not any("PRB:" in line for line in offsets)
         assert not call("file_load", path=str(program))["isError"]
         assert not call("job_control", action="start")["isError"]
         assert server.waiting.wait(5)
