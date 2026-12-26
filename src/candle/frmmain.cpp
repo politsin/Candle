@@ -78,6 +78,20 @@
 #include "connections/websocketconnection.h"
 #include "camera/camerawidget.h"
 
+// GRBL print queries can finish before a preceding buffered move. Identify
+// only recognizable reports, leaving ordinary acknowledgements in FIFO order.
+static QString grblPrintQuery(const QString &response)
+{
+    if (response.startsWith("[VER:") || response.startsWith("[OPT:")) return "$I";
+    if (response.startsWith("[GC:")) return "$G";
+    if (response.startsWith("$N0=") || response.startsWith("$N1=")) return "$N";
+    static const QRegularExpression settings(R"(^\$\d+\s*=)");
+    if (settings.match(response).hasMatch()) return "$$";
+    static const QRegularExpression offsets(R"(^\[(?:G5[4-9]|G28|G30|G92|TLO|PRB):)");
+    if (offsets.match(response).hasMatch()) return "$#";
+    return {};
+}
+
 frmMain::frmMain(QWidget *parent) : QMainWindow(parent), ui(new Ui::frmMain)
 {
     m_defaultPalette = qApp->palette();
@@ -2818,7 +2832,19 @@ void frmMain::onConnectionDataReceived(QString data)
                 response.append(data);
 
                 // Take command from buffer
-                CommandAttributes ca = m_commands.takeFirst();
+                int commandIndex = 0;
+                if (!m_marlinProtocol && m_commands.size() > 1) {
+                    const QString query = grblPrintQuery(response);
+                    if (!query.isEmpty()) {
+                        for (int i = 0; i < m_commands.size(); ++i) {
+                            if (m_commands.at(i).command == query) {
+                                commandIndex = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+                CommandAttributes ca = m_commands.takeAt(commandIndex);
                 QTextBlock tb = ui->txtConsole->document()->findBlockByNumber(ca.consoleIndex);
                 QTextCursor tc(tb);
 
