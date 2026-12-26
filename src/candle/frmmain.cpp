@@ -2899,7 +2899,7 @@ void frmMain::onConnectionDataReceived(QString data)
                     // banner lines fold into the $$ response, so wait for the port to go quiet.
                     QTimer::singleShot(1000, this, [this]()
                     {
-                        if (!m_currentConnection || !m_currentConnection->isConnected())
+                        if (m_marlinProtocol || !m_currentConnection || !m_currentConnection->isConnected())
                             return;
 
                         // Query grbl settings
@@ -5465,7 +5465,7 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
     }
     if (path == "/api/v1/test/connection") {
         if (!m_currentConnection || !m_currentConnection->isConnected()) return automationError("Controller is not connected");
-        sendCommand("M115", -2, true);
+        sendCommand(m_marlinProtocol ? "M115" : "$I", -2, true);
         sendCommand(m_marlinProtocol ? "M114" : "?", -3, true, true);
         sendCommand(m_marlinProtocol ? "M119" : "$#", -3, true, true);
         auto response = automationStatus();
@@ -5498,7 +5498,7 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         if (m_marlinProtocol)
             sendCommands(QString("G21\nG91\nG0 X%1 Y%2 Z%3 F%4\nG90").arg(x, 0, 'f', 3).arg(y, 0, 'f', 3).arg(z, 0, 'f', 3).arg(feed, 0, 'f', 0));
         else
-            sendCommand(QString("$J=G91X%1Y%2Z%3F%4").arg(x, 0, 'f', 3).arg(y, 0, 'f', 3).arg(z, 0, 'f', 3).arg(feed, 0, 'f', 0));
+            sendCommand(QString("$J=G21G91X%1Y%2Z%3F%4").arg(x, 0, 'f', 3).arg(y, 0, 'f', 3).arg(z, 0, 'f', 3).arg(feed, 0, 'f', 0));
         return automationStatus();
     }
     if (path == "/api/v1/move") {
@@ -5613,6 +5613,12 @@ frmMain::SendCommandResult frmMain::sendCommand(QString command, int tableIndex,
 
     // Check command
     if (command.isEmpty()) return SendEmpty;
+
+    // A GRBL status report has no ok response and must bypass the sender queue.
+    if (!m_marlinProtocol && command.trimmed() == "?") {
+        m_currentConnection->send("?");
+        return SendDone;
+    }
 
     // Place to queue on 'wait' flag
     if (wait) {

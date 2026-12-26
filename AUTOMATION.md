@@ -69,7 +69,7 @@ machine command.
 `POST /api/v1/test/connection` queues only safe inspection commands:
 
 * Marlin: `M115`, `M114`, `M119`;
-* GRBL: `M115`, `?`, `$#` (firmware identification is controller-dependent).
+* GRBL: `$I`, `?`, `$#`. The real-time status request bypasses the acknowledgement queue.
 
 The replies appear in `recent_events`.  This is useful for separating a bad
 COM/TCP link, a wrong protocol, a controller reset, and an endstop state before
