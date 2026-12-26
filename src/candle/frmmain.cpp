@@ -2902,6 +2902,12 @@ void frmMain::onConnectionDataReceived(QString data)
 
                 QString uncomment = GcodePreprocessorUtils::removeComment(ca.command).toUpper();
 
+                if (uncomment == "$G" && response.startsWith("[GC:"))
+                    updateControllerMode(response.section(']', 0, 0), true);
+                else if (data.trimmed().compare("ok", Qt::CaseInsensitive) == 0
+                         && !uncomment.startsWith('$'))
+                    updateControllerMode(uncomment, false);
+
                 // TODO: remove/rework
                 // Store current coordinate system
                 if (uncomment == "$G") {
@@ -3251,6 +3257,7 @@ void frmMain::onConnectionDataReceived(QString data)
             // Unprocessed responses
             // Handle hardware reset
             if (dataIsReset(data)) {
+                updateControllerMode({}, true);
                 setSenderState(SenderStopped);
                 setDeviceState(DeviceUnknown);
 
@@ -3290,6 +3297,7 @@ void frmMain::onConnectionErrorOccurred(QString error)
 
 void frmMain::onConnectionConnected()
 {
+    updateControllerMode({}, true);
     m_expectDuplicateOk = false;
     m_resetCompleted = false;
     ui->txtStatus->setText(tr("Port opened"));
@@ -3335,6 +3343,7 @@ void frmMain::onConnectionConnected()
 
 void frmMain::onConnectionDisconnected()
 {
+    updateControllerMode({}, true);
     ++m_connectionGeneration;
     updateControlsState();
 }
@@ -3362,6 +3371,46 @@ void frmMain::initializeMarlinConnection()
     sendCommand("M115", -2, m_settings->showUICommands());
     sendCommand("M114", -3, m_settings->showUICommands(), true);
     updateControlsState();
+}
+
+void frmMain::updateControllerMode(const QString &codes, bool snapshot)
+{
+    // GRBL reports a complete modal state in $G. Marlin's M114 only reports
+    // positions, so there we can only track modes acknowledged by the printer.
+    static const QRegularExpression mode(R"(G0*(20|21|90|91|5[4-9])(?![0-9.]))");
+    auto matches = mode.globalMatch(codes);
+    if (!snapshot && !matches.hasNext()) return;
+    if (snapshot) {
+        m_controllerUnits.clear();
+        m_controllerDistanceMode.clear();
+        m_controllerWorkSystem.clear();
+    }
+    while (matches.hasNext()) {
+        const QString code = matches.next().captured(1);
+        if (code == "20" || code == "21") m_controllerUnits = "G" + code;
+        else if (code == "90" || code == "91") m_controllerDistanceMode = "G" + code;
+        else m_controllerWorkSystem = "G" + code;
+    }
+
+    QStringList fields;
+    QStringList details;
+    if (!m_controllerUnits.isEmpty()) {
+        const bool metric = m_controllerUnits == "G21";
+        fields << (metric ? tr("mm") : tr("in"));
+        details << (metric ? tr("G21 · Millimeters") : tr("G20 · Inches"));
+    }
+    if (!m_controllerDistanceMode.isEmpty()) {
+        const bool absolute = m_controllerDistanceMode == "G90";
+        fields << m_controllerDistanceMode;
+        details << (absolute ? tr("G90 · Absolute coordinates") : tr("G91 · Relative coordinates"));
+    }
+    if (!m_controllerWorkSystem.isEmpty()) {
+        fields << m_controllerWorkSystem;
+        details << tr("%1 · Work coordinate system").arg(m_controllerWorkSystem);
+    }
+
+    ui->lblControllerMode->setText(fields.isEmpty() ? QStringLiteral("—") : fields.join(" · "));
+    ui->lblControllerMode->setToolTip(details.join('\n'));
 }
 
 void frmMain::processMarlinPosition(const QString &data)
@@ -5157,6 +5206,7 @@ void frmMain::applySettings()
     m_timerStateQuery.setInterval(m_marlinProtocol ? qMax(250, m_settings->queryStateTime())
                                                 : m_settings->queryStateTime());
 
+    if (protocolChanged) updateControllerMode({}, true);
     if (protocolChanged && m_currentConnection && m_currentConnection->isConnected()) {
         if (m_marlinProtocol) initializeMarlinConnection();
         else grblReset();
@@ -5729,6 +5779,7 @@ void frmMain::grblReset()
         return;
     }
     m_currentConnection->send("\x18");
+    updateControllerMode({}, true);
 
     setSenderState(SenderStopped);
     setDeviceState(DeviceUnknown);

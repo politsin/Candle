@@ -24,6 +24,11 @@ class DelayedController(firmwaresim.Handler):
             super().send_lines([])
 
     def command(self, cmd):
+        if cmd in ("G20 G91 G55", "G21 G90 G54"):
+            self.mode = cmd
+        if cmd == "$G" and hasattr(self, "mode"):
+            self.send_lines([f"[GC:G0 {self.mode} G17 G94 M5 M9 T0 F0 S0]"])
+            return
         if cmd in ("G1 X5 F100", "G38.2 Z-1 F10"):
             self.pending = cmd
             return
@@ -122,6 +127,20 @@ def check(executable, server, directory, connection):
             assert "[OPT:PHSW]" in firmware, firmware
         for _ in range(2):
             assert not call("status_report")["isError"]
+
+        def controller_mode():
+            return tool_data("ui_tree", root="lblControllerMode")["text"]
+
+        assert not call("grbl_query", command="$G")["isError"]
+        assert controller_mode().endswith("G90 \u00b7 G54")
+        assert not call("gcode_send", command="G20 G91 G55", waitMs=1000)["isError"]
+        assert controller_mode().endswith("G91 \u00b7 G55")
+        assert not call("gcode_send", command="G90.1", waitMs=1000)["isError"]
+        assert controller_mode().endswith("G91 \u00b7 G55")
+        assert not call("gcode_send", command="G21 G90 G54", waitMs=1000)["isError"]
+        assert not call("grbl_query", command="$G")["isError"]
+        assert controller_mode().endswith("G90 \u00b7 G54")
+
         # A print query may finish ahead of a buffered move. Conversely, a
         # standalone PRB belongs to the probe, even with $# pending.
         batch = tool_data('gcode_send', commands=['G21', 'G90'], waitMs=1000)
@@ -165,6 +184,8 @@ def check(executable, server, directory, connection):
         assert profile_enabled()
         assert not call("file_load", path=str(other))["isError"]
         assert Path(status()["loaded_file"]) == other
+        assert request(base + "disconnect", {})["ok"]
+        assert controller_mode() == "\u2014"
     finally:
         server.release.set()
         process.kill()

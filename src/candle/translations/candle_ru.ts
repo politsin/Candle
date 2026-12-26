@@ -131,6 +131,38 @@
 <context>
     <name>frmMain</name>
     <message>
+        <source>Format:</source>
+        <translation>Формат:</translation>
+    </message>
+    <message>
+        <source>mm</source>
+        <translation>мм</translation>
+    </message>
+    <message>
+        <source>in</source>
+        <translation>дюйм</translation>
+    </message>
+    <message>
+        <source>G21 · Millimeters</source>
+        <translation>G21 · Миллиметры</translation>
+    </message>
+    <message>
+        <source>G20 · Inches</source>
+        <translation>G20 · Дюймы</translation>
+    </message>
+    <message>
+        <source>G90 · Absolute coordinates</source>
+        <translation>G90 · Абсолютные координаты</translation>
+    </message>
+    <message>
+        <source>G91 · Relative coordinates</source>
+        <translation>G91 · Относительные координаты</translation>
+    </message>
+    <message>
+        <source>%1 · Work coordinate system</source>
+        <translation>%1 · Рабочая система координат</translation>
+    </message>
+    <message>
         <source>Cannot start the local MCP server on port %1.</source>
         <translation>Не удалось запустить локальный сервер MCP на порту %1.</translation>
     </message>

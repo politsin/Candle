@@ -309,6 +309,7 @@ private slots:
     void placeVisualizerButtons();
     void initializeMarlinConnection();
     void processMarlinPosition(const QString &data);
+    void updateControllerMode(const QString &codes, bool snapshot);
 
 protected:
     void showEvent(QShowEvent *se);
@@ -485,6 +486,9 @@ private:
     bool m_aborting;
     bool m_statusReceived;
     bool m_marlinProtocol;
+    QString m_controllerUnits;
+    QString m_controllerDistanceMode;
+    QString m_controllerWorkSystem;
 
     bool m_heightMapMode;
 
