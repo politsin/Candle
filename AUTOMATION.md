@@ -103,11 +103,23 @@ Invoke-RestMethod "$base/connect" -Method Post -ContentType application/json -Bo
   "transport":"telnet", "protocol":"marlin", "host":"192.168.1.38", "tcp_port":8888
 }'
 
+# GRBL Wi-Fi bridge returning two ok lines per command
+Invoke-RestMethod "$base/connect" -Method Post -ContentType application/json -Body '{
+  "transport":"telnet", "protocol":"grbl", "host":"192.168.1.81", "tcp_port":23,
+  "reset_on_connection":false, "duplicate_ok":true
+}'
+
 # Conventional GRBL controller
 Invoke-RestMethod "$base/connect" -Method Post -ContentType application/json -Body '{
   "transport":"serial", "protocol":"grbl", "port":"COM7", "baud":115200
 }'
 ```
+
+The optional `reset_on_connection: false` suppresses the initial GRBL soft reset.
+Use `duplicate_ok: true` only for GRBL Telnet bridges that return two consecutive
+acknowledgements per successful command. The corresponding checkbox is available
+under Settings → Connection and is stored in the connection profile. The API
+reset override applies only to the current session.
 
 Supported transports are `serial`, `telnet`, and `websocket`; protocols are
 `marlin` and `grbl`.  `POST /api/v1/disconnect` closes the current connection.

@@ -80,6 +80,13 @@ frmSettings::frmSettings(QWidget *parent) :
     protocolLayout->addWidget(m_protocol, 1);
     qobject_cast<QVBoxLayout*>(ui->grpConnection->layout())->insertLayout(0, protocolLayout);
 
+    const auto updateDuplicateOk = [this] {
+        ui->chkDuplicateOk->setEnabled(protocol() == ProtocolGrbl && ui->radConnectionTelnet->isChecked());
+    };
+    connect(m_protocol, &QComboBox::currentIndexChanged, this, updateDuplicateOk);
+    connect(ui->radConnectionTelnet, &QRadioButton::toggled, this, updateDuplicateOk);
+    updateDuplicateOk();
+
     this->setLocale(QLocale::C);
     m_intValidator.setBottom(1);
     m_intValidator.setTop(999);
@@ -426,6 +433,16 @@ int frmSettings::queryStateTime()
 void frmSettings::setQueryStateTime(int queryStateTime)
 {
     ui->txtQueryStateTime->setValue(queryStateTime);
+}
+
+bool frmSettings::duplicateOk() const
+{
+    return ui->chkDuplicateOk->isChecked();
+}
+
+void frmSettings::setDuplicateOk(bool enabled)
+{
+    ui->chkDuplicateOk->setChecked(enabled);
 }
 
 bool frmSettings::resetOnConnection()
@@ -953,6 +970,7 @@ void frmSettings::setDefaultSettings()
 
     setQueryStateTime(40);
     setResetOnConnection(true);
+    setDuplicateOk(false);
     setRapidSpeed(2000);
     setAcceleration(100);
     setSpindleSpeedMin(0);

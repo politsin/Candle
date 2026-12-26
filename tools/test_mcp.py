@@ -17,6 +17,11 @@ import firmwaresim
 
 
 class DelayedController(firmwaresim.Handler):
+    def send_lines(self, lines, final="ok"):
+        super().send_lines(lines, final)
+        if self.server.duplicate_ok and final == "ok":
+            super().send_lines([])
+
     def command(self, cmd):
         if cmd in ("G1 X5 F100", "G38.2 Z-1 F10"):
             self.pending = cmd
@@ -96,6 +101,9 @@ def check(executable, server, directory, connection):
         wait_for(lambda: status()["ok"])
         assert request(base + "connect", {"protocol": "grbl", **connection})["ok"]
         wait_for(lambda: status()["ready"] and status()["device_state"] == "Idle")
+        config = status()["connection_config"]
+        if server.duplicate_ok:
+            assert config["duplicate_ok"] and not config["reset_on_connection"]
         for _ in range(2):
             assert not call("status_report")["isError"]
         # A print query may finish ahead of a buffered move. Conversely, a
@@ -135,7 +143,7 @@ def check_serial(executable):
 
     master, slave = os.openpty()
     tty.setraw(slave)
-    server = SimpleNamespace(plain=False, commands=[], waiting=threading.Event(),
+    server = SimpleNamespace(plain=False, duplicate_ok=False, commands=[], waiting=threading.Event(),
                              release=threading.Event())
     handler = object.__new__(DelayedController)
     handler.server = server
@@ -179,6 +187,7 @@ if __name__ == "__main__":
     executable = Path(sys.argv[1]).resolve()
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), DelayedController) as server:
         server.plain = False
+        server.duplicate_ok = True
         server.commands = []
         server.waiting = threading.Event()
         server.release = threading.Event()
@@ -187,7 +196,8 @@ if __name__ == "__main__":
             with tempfile.TemporaryDirectory() as directory:
                 check(executable, server, Path(directory), {
                     "transport": "telnet", "host": "127.0.0.1",
-                    "tcp_port": server.server_address[1],
+                    "tcp_port": server.server_address[1], "duplicate_ok": True,
+                    "reset_on_connection": False,
                 })
         finally:
             server.shutdown()

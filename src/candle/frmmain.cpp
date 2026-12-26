@@ -971,6 +971,7 @@ void frmMain::on_actServiceSettings_triggered()
     emit settingsAboutToShow();
 
     if (m_settings->exec()) {
+        m_skipConnectionReset = false;
         applySettings();
         emit settingsAccepted();
         adjustButtonIconColors();
@@ -2455,6 +2456,15 @@ void frmMain::on_sliProgram_valueChanged(int value)
 void frmMain::onConnectionDataReceived(QString data)
 {
     const auto automationLine = data.trimmed();
+    if (automationLine.isEmpty()) return;
+    if (m_grblDuplicateOk && !m_marlinProtocol && automationLine == "ok") {
+        // Some GRBL Wi-Fi bridges emit two acknowledgements per command.
+        // Status reports can arrive between them.
+        m_expectDuplicateOk = !m_expectDuplicateOk;
+        if (!m_expectDuplicateOk) return;
+    } else if (!automationLine.startsWith('<')) {
+        m_expectDuplicateOk = false;
+    }
     if (!automationLine.isEmpty()) {
         m_automationResponses.append(automationLine);
         while (m_automationResponses.size() > 100) m_automationResponses.removeFirst();
@@ -3254,6 +3264,7 @@ void frmMain::onConnectionErrorOccurred(QString error)
 
 void frmMain::onConnectionConnected()
 {
+    m_expectDuplicateOk = false;
     m_resetCompleted = false;
     ui->txtStatus->setText(tr("Port opened"));
     ui->txtStatus->setStyleSheet(QString("background-color: palette(button); color: palette(text);"));
@@ -3267,7 +3278,7 @@ void frmMain::onConnectionConnected()
             initializeMarlinConnection();
             return;
         }
-        if (m_settings->resetOnConnection())
+        if (!m_skipConnectionReset && m_settings->resetOnConnection())
         {
             grblReset();
         }
@@ -4266,6 +4277,7 @@ void frmMain::storeSettings()
     set->setValue("fps", m_settings->fps());
     set->setValue("queryStateTime", m_settings->queryStateTime());
     set->setValue("resetOnConnection", m_settings->resetOnConnection());
+    set->setValue("duplicateOk", m_settings->duplicateOk());
     set->setValue("axisAEnabled", m_settings->axisAEnabled());
     set->setValue("axisAX", m_settings->axisAX());
 
@@ -4466,6 +4478,7 @@ void frmMain::restoreSettings()
         m_settings->setFps(set->value("fps", 60).toInt());
         m_settings->setQueryStateTime(set->value("queryStateTime", 40).toInt());
         m_settings->setResetOnConnection(set->value("resetOnConnection", true).toBool());
+        m_settings->setDuplicateOk(set->value("duplicateOk", false).toBool());
         m_settings->setUseStartCommands(set->value("useStartCommands").toBool());
         m_settings->setStartCommands(set->value("startCommands").toString());
         m_settings->setUseEndCommands(set->value("useEndCommands").toBool());
@@ -4801,6 +4814,10 @@ void frmMain::applySettings()
     const bool protocolChanged = m_marlinProtocol
         != (m_settings->protocol() == frmSettings::ProtocolMarlin);
     m_marlinProtocol = m_settings->protocol() == frmSettings::ProtocolMarlin;
+    const bool duplicateOk = !m_marlinProtocol && m_settings->connectionType() == ConnectionType::Telnet
+        && m_settings->duplicateOk();
+    if (m_grblDuplicateOk != duplicateOk) m_expectDuplicateOk = false;
+    m_grblDuplicateOk = duplicateOk;
 
     // Apply theme
     applyTheme();
@@ -5421,9 +5438,11 @@ QJsonObject frmMain::automationStatus() const
     } else if (m_settings->connectionType() == ConnectionType::Telnet) {
         connectionConfig["host"] = m_settings->telnetAddress();
         connectionConfig["tcp_port"] = m_settings->telnetPort();
+        connectionConfig["duplicate_ok"] = m_grblDuplicateOk;
     } else {
         connectionConfig["url"] = m_settings->webSocketUrl();
     }
+    connectionConfig["reset_on_connection"] = !m_skipConnectionReset && m_settings->resetOnConnection();
     response["connection_config"] = connectionConfig;
     response["file_command_index"] = m_fileCommandIndex;
     response["heightmap_mode"] = m_heightMapMode;
@@ -5493,6 +5512,9 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
             m_settings->setConnectionType(ConnectionType::WebSocket);
             m_settings->setWebSocketUrl(url);
         } else return automationError("transport must be serial, telnet, or websocket");
+        m_skipConnectionReset = !request.value("reset_on_connection").toBool(true);
+        m_settings->setDuplicateOk(request.value("duplicate_ok").toBool(false));
+        m_expectDuplicateOk = false;
         qApp->setProperty("automationNoAutoConnect", false);
         applySettings();
         if (m_currentConnection && !m_currentConnection->isConnected())
@@ -5505,6 +5527,8 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
     if (path == "/api/v1/disconnect") {
         qApp->setProperty("automationNoAutoConnect", true);
         if (m_currentConnection) m_currentConnection->disconnect();
+        m_skipConnectionReset = false;
+        m_expectDuplicateOk = false;
         return automationStatus();
     }
     if (path == "/api/v1/test/connection") {

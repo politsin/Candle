@@ -433,6 +433,9 @@ private:
     QDateTime m_automationArmedUntil;
     QStringList m_automationResponses;
     QString m_automationLastError;
+    bool m_skipConnectionReset = false;
+    bool m_grblDuplicateOk = false;
+    bool m_expectDuplicateOk = false;
 
     // Queues
     QList<CommandAttributes> m_commands;

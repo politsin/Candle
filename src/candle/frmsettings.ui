@@ -448,6 +448,13 @@ QGroupBox {
                  </layout>
                 </item>
                 <item>
+                 <widget class="QCheckBox" name="chkDuplicateOk">
+                  <property name="text">
+                   <string>GRBL Telnet: two ok replies per command</string>
+                  </property>
+                 </widget>
+                </item>
+                <item>
                  <widget class="QCheckBox" name="chkResetOnConnection">
                   <property name="text">
                    <string>Reset machine on connection</string>

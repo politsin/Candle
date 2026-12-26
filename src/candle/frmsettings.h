@@ -143,6 +143,8 @@ public:
     void setAcceleration(int acceleration);
     int queryStateTime();
     void setQueryStateTime(int queryStateTime);
+    bool duplicateOk() const;
+    void setDuplicateOk(bool enabled);
     bool resetOnConnection();
     void setResetOnConnection(bool resetOnConnection);
     int toolType();
