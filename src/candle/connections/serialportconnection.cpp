@@ -1,4 +1,5 @@
 #include "serialportconnection.h"
+#include <QSignalBlocker>
 
 SerialPortConnection::SerialPortConnection(QObject *parent) : Connection(parent)
 {
@@ -23,8 +24,20 @@ void SerialPortConnection::connect()
     if (m_serialPort.portName().trimmed().isEmpty()) return;
     if (!m_serialPort.isOpen() && m_serialPort.open(QIODevice::ReadWrite))
     {
-        m_serialPort.setDataTerminalReady(true);
-
+        // Some serial bridges and pseudo-terminals do not implement DTR.
+        // A synchronous error must not close the port from inside Qt's ioctl.
+        {
+            const QSignalBlocker blocker(&m_serialPort);
+            if (!m_serialPort.setDataTerminalReady(true)) {
+                const auto error = m_serialPort.error();
+                if (error != QSerialPort::UnsupportedOperationError) {
+                    m_serialPort.close();
+                    emit errorOccurred(m_serialPort.errorString());
+                    return;
+                }
+                m_serialPort.clearError();
+            }
+        }
         emit connected();
     }
 }

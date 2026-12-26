@@ -1,6 +1,7 @@
 """Run with python tools/test_mcp.py PATH_TO_CANDLE against a local simulator."""
 
 import json
+import os
 import socket
 import socketserver
 import subprocess
@@ -50,7 +51,7 @@ def wait_for(condition):
     raise TimeoutError("Candle did not reach the expected state")
 
 
-def check(executable, server, directory):
+def check(executable, server, directory, connection):
     with socket.socket() as api, socket.socket() as mcp:
         api.bind(("127.0.0.1", 0))
         mcp.bind(("127.0.0.1", 0))
@@ -82,10 +83,7 @@ def check(executable, server, directory):
     ])
     try:
         wait_for(lambda: status()["ok"])
-        assert request(base + "connect", {
-            "transport": "telnet", "protocol": "grbl", "host": "127.0.0.1",
-            "tcp_port": server.server_address[1],
-        })["ok"]
+        assert request(base + "connect", {"protocol": "grbl", **connection})["ok"]
         wait_for(lambda: status()["ready"] and status()["device_state"] == "Idle")
         for _ in range(2):
             assert not call("status_report")["isError"]
@@ -109,9 +107,54 @@ def check(executable, server, directory):
         process.wait()
 
 
+def check_serial(executable):
+    import tty
+    from types import SimpleNamespace
+
+    master, slave = os.openpty()
+    tty.setraw(slave)
+    server = SimpleNamespace(plain=False, commands=[], waiting=threading.Event(),
+                             release=threading.Event())
+    handler = object.__new__(DelayedController)
+    handler.server = server
+    handler.wfile = os.fdopen(master, "wb", buffering=0)
+
+    def receive():
+        line = bytearray()
+        while True:
+            try:
+                data = os.read(master, 4096)
+            except OSError:
+                return
+            for byte in data:
+                if byte == 0x18:
+                    handler.banner()
+                elif byte == ord("?"):
+                    handler.command("?")
+                elif byte in (10, 13):
+                    if line:
+                        handler.command(line.decode("ascii"))
+                        line.clear()
+                elif byte not in (0x85, 0x21, 0x7e):
+                    line.append(byte)
+
+    thread = threading.Thread(target=receive, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            check(executable, server, Path(directory), {
+                "transport": "serial", "port": os.ttyname(slave), "baud": 115200,
+            })
+    finally:
+        os.close(slave)
+        thread.join(timeout=2)
+        handler.wfile.close()
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2 or not __debug__:
         raise SystemExit("Usage: python tools/test_mcp.py PATH_TO_CANDLE")
+    executable = Path(sys.argv[1]).resolve()
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), DelayedController) as server:
         server.plain = False
         server.commands = []
@@ -120,7 +163,13 @@ if __name__ == "__main__":
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with tempfile.TemporaryDirectory() as directory:
-                check(Path(sys.argv[1]).resolve(), server, Path(directory))
+                check(executable, server, Path(directory), {
+                    "transport": "telnet", "host": "127.0.0.1",
+                    "tcp_port": server.server_address[1],
+                })
         finally:
             server.shutdown()
-    print("MCP and HTTP program replacement checks passed")
+    print("Telnet checks passed")
+    if sys.platform.startswith("linux"):
+        check_serial(executable)
+        print("Serial checks passed")
