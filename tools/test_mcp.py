@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import socket
 import socketserver
 import subprocess
@@ -30,6 +31,15 @@ class DelayedController(firmwaresim.Handler):
             self.pending = None
             super().command(cmd)
             self.send_lines([])
+            return
+        if cmd == "$I" and self.server.duplicate_ok:
+            # Only a real-time status request can interrupt the print.
+            # Ordinary commands may be queued behind the firmware query.
+            self.wfile.write(b"[VER:1.1f:]\r\n[OPT:P")
+            if select.select([self.request], [], [], 0.15)[0]:
+                if b"?" in self.request.recv(1024, socket.MSG_PEEK):
+                    self.wfile.write(b"<Idle|MPos:0,0,0>\r\n")
+            self.send_lines(["HSW]"])
             return
         if cmd == "$#" and getattr(self, "pending", None) == "G38.2 Z-1 F10":
             self.pending = None
@@ -104,6 +114,8 @@ def check(executable, server, directory, connection):
         config = status()["connection_config"]
         if server.duplicate_ok:
             assert config["duplicate_ok"] and not config["reset_on_connection"]
+            firmware = tool_data("grbl_query", command="$I")
+            assert "[OPT:PHSW]" in firmware, firmware
         for _ in range(2):
             assert not call("status_report")["isError"]
         # A print query may finish ahead of a buffered move. Conversely, a

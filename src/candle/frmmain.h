@@ -11,6 +11,7 @@
 #include <QStringList>
 #include <QList>
 #include <QTime>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QDragEnterEvent>
@@ -86,6 +87,7 @@ struct CommandAttributes {
     int consoleIndex;
     int tableIndex;
     QString command;
+    QDeadlineTimer deferStatusUntil;
 
     CommandAttributes() {
     }

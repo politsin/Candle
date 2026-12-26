@@ -3401,7 +3401,9 @@ void frmMain::onTimerStateQuery()
             sendCommand("M114", -3, false);
         return;
     }
-    if (m_currentConnection->isConnected() && m_resetCompleted && m_statusReceived) {
+    const bool deferPoll = m_grblDuplicateOk && std::any_of(m_commands.cbegin(), m_commands.cend(),
+        [](const CommandAttributes &command) { return !command.deferStatusUntil.hasExpired(); });
+    if (m_currentConnection->isConnected() && m_resetCompleted && m_statusReceived && !deferPoll) {
         m_currentConnection->send("?");
         m_statusReceived = false;
     }
@@ -5729,6 +5731,11 @@ frmMain::SendCommandResult frmMain::sendCommand(QString command, int tableIndex,
     ca.command = command;
     ca.length = command.length() + 1;
     ca.tableIndex = tableIndex;
+
+    // Some Wi-Fi bridges insert a status report inside a GRBL print line.
+    // Resume polling on acknowledgment or after a bounded wait if it is lost.
+    if (m_grblDuplicateOk && !m_marlinProtocol && command.startsWith('$'))
+        ca.deferStatusUntil = QDeadlineTimer(1000);
 
     m_commands.append(ca);
 
