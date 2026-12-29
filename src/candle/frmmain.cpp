@@ -101,7 +101,7 @@ frmMain::frmMain(QWidget *parent) : QMainWindow(parent), ui(new Ui::frmMain)
 #ifdef Q_OS_WIN
     m_defaultStyleName = "windowsvista";
 #elif defined(Q_OS_MACOS)
-    m_defaultStyleName = "macintosh";
+    m_defaultStyleName = "macos";
 #else
     m_defaultStyleName = "fusion";
 #endif
@@ -3313,6 +3313,7 @@ void frmMain::onConnectionConnected()
 
 void frmMain::onConnectionDisconnected()
 {
+    m_automationArmedUntil = {};
     updateControlsState();
 }
 
@@ -4637,8 +4638,7 @@ void frmMain::restoreSettings()
         ui->dockScript->setVisible(false);
         ui->dockLog->setVisible(false);
 
-        auto cameraDock = findChild<QDockWidget*>("dockCameraPlugin");
-        if (cameraDock) cameraDock->setVisible(false);
+        m_cameraDock->hide();
 
         resizeDocks({ui->dockModification, ui->dockUser}, {1, 1}, Qt::Vertical);
         splitDockWidget(ui->dockVisualizer, ui->dockConsole, Qt::Horizontal);
@@ -5477,10 +5477,12 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         return QJsonObject{{"ok", true}, {"devices", devices},
                            {"preview_active", m_cameraWidget && m_cameraWidget->hasFrame()}};
     }
-    if (path == "/api/v1/camera/select") {
+    if (method == "POST" && path == "/api/v1/camera/select") {
         const QByteArray id = request.value("id").toString().toLatin1();
         if (id.isEmpty()) return automationError("camera select requires a device id");
+        m_cameraWidget->refresh();
         m_cameraWidget->setCurrentDeviceId(id);
+        if (m_cameraWidget->currentDeviceId() != id) return automationError("Unknown camera device");
         return QJsonObject{{"ok", true}, {"preview_active", m_cameraWidget->hasFrame()}};
     }
     if (method != "POST") return automationError("Use GET /healthz, /readyz, /api/v1/status, /api/v1/camera/devices, or POST /api/v1/*");
@@ -5497,11 +5499,12 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         return automationStatus();
     }
     if (path == "/api/v1/connect") {
+        if (m_senderState != SenderStopped || m_sdRun || m_programLoading)
+            return automationError("Cannot change controller during a job or program load");
         const auto transport = request.value("transport").toString().toLower();
         const auto protocol = request.value("protocol").toString().toLower();
-        if (protocol == "marlin") m_settings->setProtocol(frmSettings::ProtocolMarlin);
-        else if (protocol == "grbl") m_settings->setProtocol(frmSettings::ProtocolGrbl);
-        else return automationError("protocol must be marlin or grbl");
+        if (protocol != "marlin" && protocol != "grbl")
+            return automationError("protocol must be marlin or grbl");
         if (transport == "serial") {
             const auto port = request.value("port").toString();
             if (port.isEmpty()) return automationError("serial transport requires port");
@@ -5521,6 +5524,8 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
             m_settings->setConnectionType(ConnectionType::WebSocket);
             m_settings->setWebSocketUrl(url);
         } else return automationError("transport must be serial, telnet, or websocket");
+        m_automationArmedUntil = {};
+        m_settings->setProtocol(protocol == "marlin" ? frmSettings::ProtocolMarlin : frmSettings::ProtocolGrbl);
         m_skipConnectionReset = !request.value("reset_on_connection").toBool(true);
         m_settings->setDuplicateOk(request.value("duplicate_ok").toBool(false));
         m_expectDuplicateOk = false;
@@ -5540,8 +5545,9 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         m_expectDuplicateOk = false;
         return automationStatus();
     }
+    const bool ready = m_currentConnection && m_currentConnection->isConnected() && m_resetCompleted;
     if (path == "/api/v1/test/connection") {
-        if (!m_currentConnection || !m_currentConnection->isConnected()) return automationError("Controller is not connected");
+        if (!ready) return automationError("Controller is not ready");
         sendCommand(m_marlinProtocol ? "M115" : "$I", -2, true);
         sendCommand(m_marlinProtocol ? "M114" : "?", -3, true, true);
         sendCommand(m_marlinProtocol ? "M119" : "$#", -3, true, true);
@@ -5550,9 +5556,10 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         return response;
     }
     if (path == "/api/v1/command") {
+        if (!ready) return automationError("Controller is not ready");
         const auto command = request.value("gcode").toString().trimmed();
-        if (command.isEmpty() || command.size() > 512 || command.contains('\n') || command.contains('\r'))
-            return automationError("gcode must be one non-empty line up to 512 characters");
+        if (command.isEmpty() || command.size() >= BUFFERLENGTH || command.contains('\n') || command.contains('\r'))
+            return automationError("gcode must be one non-empty line that fits the controller buffer");
         QJsonObject error;
         if (!automationReadOnlyCommand(command) && !automationRequiresArm(error)) return error;
         sendCommand(command, -1, true);
@@ -5562,15 +5569,24 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
     }
     if (path == "/api/v1/jog" || path == "/api/v1/move" || path == "/api/v1/home"
         || path == "/api/v1/spindle" || path == "/api/v1/file/start" || path == "/api/v1/heightmap/start") {
+        if (!ready) return automationError("Controller is not ready");
         QJsonObject error;
         if (!automationRequiresArm(error)) return error;
+    }
+    if (path == "/api/v1/jog" || path == "/api/v1/move") {
+        for (const QString &axis : {QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("z")}) {
+            if (request.contains(axis) && !request.value(axis).isDouble())
+                return automationError("Axis coordinates must be numbers");
+        }
+        if (request.value("feed").toDouble() < 1 || request.value("feed").toDouble() > 10000)
+            return automationError("Feed must be 1..10000 mm/min");
     }
     if (path == "/api/v1/jog") {
         const double x = request.value("x").toDouble();
         const double y = request.value("y").toDouble();
         const double z = request.value("z").toDouble();
         const double feed = request.value("feed").toDouble();
-        if ((qAbs(x) > 10 || qAbs(y) > 10 || qAbs(z) > 10) || (qFuzzyIsNull(x) && qFuzzyIsNull(y) && qFuzzyIsNull(z)) || feed <= 0 || feed > 10000)
+        if ((qAbs(x) > 10 || qAbs(y) > 10 || qAbs(z) > 10) || (qFuzzyIsNull(x) && qFuzzyIsNull(y) && qFuzzyIsNull(z)))
             return automationError("jog requires a non-zero X/Y/Z delta within 10 mm and feed 1..10000 mm/min");
         if (m_marlinProtocol)
             sendCommands(QString("G21\nG91\nG0 X%1 Y%2 Z%3 F%4\nG90").arg(x, 0, 'f', 3).arg(y, 0, 'f', 3).arg(z, 0, 'f', 3).arg(feed, 0, 'f', 0));
@@ -5583,7 +5599,7 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         for (const auto axis : { QString("x"), QString("y"), QString("z") })
             if (request.contains(axis)) axes << axis.toUpper() + QString::number(request.value(axis).toDouble(), 'f', 3);
         const double feed = request.value("feed").toDouble();
-        if (axes.isEmpty() || feed <= 0 || feed > 10000) return automationError("move requires X/Y/Z and feed 1..10000 mm/min");
+        if (axes.isEmpty()) return automationError("move requires X/Y/Z and feed 1..10000 mm/min");
         sendCommands(QString("G21\nG90\nG0 %1 F%2").arg(axes.join(' ')).arg(feed, 0, 'f', 0));
         return automationStatus();
     }

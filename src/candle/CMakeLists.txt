@@ -34,8 +34,9 @@ if(WIN32)
 elseif(APPLE)
     set(APP_ICON_MACOS "${CMAKE_SOURCE_DIR}/src/candle/images/candle.icns")
     set_source_files_properties(${APP_ICON_MACOS} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-    add_executable(candle ${SRC_FILES} main.cpp ${RSC_FILES} ${QM_FILES} ${APP_ICON_MACOS} icon.rc)
+    qt_add_executable(candle ${SRC_FILES} main.cpp ${RSC_FILES} ${QM_FILES} ${APP_ICON_MACOS} icon.rc)
     set_target_properties(candle PROPERTIES
+        OUTPUT_NAME "Candle"
         INSTALL_RPATH "@executable_path/../Frameworks"
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_BUNDLE_NAME "Candle"
@@ -72,7 +73,7 @@ endif()
 
 # Translations
 if(APPLE)
-    set(TRANSLATIONS_DESTINATION "Candle.app/Contents/MacOS/translations")
+    set(TRANSLATIONS_DESTINATION "Candle.app/Contents/Resources/translations")
 else()
     set(TRANSLATIONS_DESTINATION "translations")
 endif()
@@ -109,7 +110,7 @@ foreach(LANG ${QT_LANGUAGES})
 endforeach()
 
 if(APPLE)
-    set(GENERAL_DESTINATION "Candle.app/Contents/MacOS")
+    set(GENERAL_DESTINATION "Candle.app/Contents/Resources")
 else()
     set(GENERAL_DESTINATION ".")
 endif()
@@ -156,29 +157,4 @@ if(WIN32)
             COMMAND_ERROR_IS_FATAL ANY
         )
     ")
-endif()
-
-# Plugins
-if(APPLE)
-    get_target_property(QT_QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
-    execute_process(
-        COMMAND ${QT_QMAKE_EXECUTABLE} -query QT_INSTALL_PLUGINS
-        OUTPUT_VARIABLE QT_PLUGINS_DIR
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-
-    install(DIRECTORY ${QT_PLUGINS_DIR}/sqldrivers
-        DESTINATION Candle.app/Contents/PlugIns
-        FILES_MATCHING PATTERN "*.dylib"
-    )
-
-    install(DIRECTORY "${QT_PLUGINS_DIR}/multimedia/"
-        DESTINATION Candle.app/Contents/PlugIns/multimedia
-        FILES_MATCHING PATTERN "*.dylib"
-    )
-
-    find_library(SQLITE3_LIB sqlite3)
-    if(SQLITE3_LIB)
-        install(FILES ${SQLITE3_LIB} DESTINATION Candle.app/Contents/Frameworks)
-    endif()
 endif()

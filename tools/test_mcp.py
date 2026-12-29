@@ -24,6 +24,12 @@ class DelayedController(firmwaresim.Handler):
             super().send_lines([])
 
     def command(self, cmd):
+        if cmd == "M115":
+            self.send_lines(["FIRMWARE_NAME:Marlin 2.1"])
+            return
+        if cmd == "M114":
+            self.send_lines(["X:1.00 Y:2.00 Z:3.00 E:0.00"])
+            return
         if cmd in ("G1 X5 F100", "G38.2 Z-1 F10"):
             self.pending = cmd
             return
@@ -106,11 +112,17 @@ def check(executable, server, directory, connection):
     process = subprocess.Popen([
         str(executable), "--no-connect", "--automation-port", str(api_port),
         "--mcp-port", str(mcp_port), "--mcp-allow-motion",
-    ])
+    ], env={**os.environ, "CANDLE_TEST_SETTINGS_DIR": str(directory)})
     try:
         wait_for(lambda: status()["ok"])
+        assert not request(base + "command", {"gcode": "?"})["ok"]
         assert request(base + "connect", {"protocol": "grbl", **connection})["ok"]
         wait_for(lambda: status()["ready"] and status()["device_state"] == "Idle")
+        assert request(base + "arm", {})["armed"]
+        assert not request(base + "move", {"x": "invalid", "feed": 20})["ok"]
+        assert not request(base + "command", {"gcode": "X" * 127})["ok"]
+        assert call("gcode_send", commands=["G21", "X" * 127])["isError"]
+        assert not request(base + "disarm", {})["armed"]
         config = status()["connection_config"]
         if server.duplicate_ok:
             assert config["duplicate_ok"] and not config["reset_on_connection"]
@@ -132,6 +144,7 @@ def check(executable, server, directory, connection):
         assert not call("file_load", path=str(program))["isError"]
         assert not call("job_control", action="start")["isError"]
         assert server.waiting.wait(5)
+        assert not request(base + "connect", {"protocol": "marlin", **connection})["ok"]
         assert call("file_load", path=str(other))["isError"]
         assert not request(base + "file/open", {"path": str(other)})["ok"]
         assert Path(status()["loaded_file"]) == program
@@ -152,6 +165,16 @@ def check(executable, server, directory, connection):
         wait_for(lambda: tool_data("machine_state")["sender"] == "Stopped")
         assert not call("file_load", path=str(other))["isError"]
         assert Path(status()["loaded_file"]) == other
+        assert request(base + "arm", {})["armed"]
+        assert not request(base + "disconnect", {})["armed"]
+        if connection["transport"] == "telnet":
+            server.duplicate_ok = False
+            assert request(base + "connect", {"protocol": "marlin", **connection})["ok"]
+            wait_for(lambda: status()["ready"] and status()["machine_position"]["z"] == 3)
+            assert status()["machine_position"] == {"x": 1, "y": 2, "z": 3}
+            assert call("grbl_query", command="$G")["isError"]
+            assert not request(base + "move", {"x": 2, "feed": 20})["ok"]
+            assert request(base + "disconnect", {})["ok"]
     finally:
         server.release.set()
         process.kill()
@@ -223,6 +246,6 @@ if __name__ == "__main__":
         finally:
             server.shutdown()
     print("Telnet checks passed")
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
         check_serial(executable)
         print("Serial checks passed")

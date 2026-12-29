@@ -45,6 +45,8 @@
             "binaryDir": "${sourceDir}/build",
             "cacheVariables": {
                 "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/Candle",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "14.4",
+                "CMAKE_OSX_ARCHITECTURES": "x86_64",
                 "CMAKE_BUILD_TYPE": "Release"
             }
         },
@@ -56,6 +58,7 @@
             "cacheVariables": {
                 "CMAKE_INSTALL_PREFIX": "${sourceDir}/build-arm64/Candle",
                 "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "14.4",
                 "CMAKE_OSX_ARCHITECTURES": "arm64"
             }
         },

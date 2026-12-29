@@ -1,6 +1,7 @@
 // This file is a part of "Candle" application.
 // Copyright 2015-2021 Hayrullin Denis Ravilevich
 
+#include "resourcepath.h"
 #include <QApplication>
 #include <QDebug>
 #include <QLocale>
@@ -25,7 +26,7 @@
 
 void loadTranslationsForLocale(const QString &locale, QCoreApplication &app)
 {
-    auto translationsFolder = qApp->applicationDirPath() + "/translations/";
+    auto translationsFolder = candleResourcePath() + "/translations/";
     QDir dir(translationsFolder);
 
     if (!dir.exists())
@@ -49,6 +50,11 @@ int main(int argc, char *argv[])
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
 #endif
     QApplication a(argc, argv);
+
+    a.setOrganizationName(APP_NAME);
+    a.setApplicationName(APP_NAME);
+    a.setApplicationDisplayName(APP_NAME);
+    a.setApplicationVersion(APP_VERSION);
 
     QCommandLineParser commandLine;
     commandLine.setApplicationDescription("Candle CNC controller");
@@ -101,10 +107,11 @@ int main(int argc, char *argv[])
         a.setProperty("automationPort", port);
     }
 
-    a.setOrganizationName(APP_NAME);
-    a.setApplicationName(APP_NAME);
-    a.setApplicationDisplayName(APP_NAME);
-    a.setApplicationVersion(APP_VERSION);
+    const QString testSettings = qEnvironmentVariable("CANDLE_TEST_SETTINGS_DIR");
+    if (!testSettings.isEmpty()) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, testSettings);
+    }
 
     installFileLogHandler();
 
@@ -119,7 +126,7 @@ int main(int argc, char *argv[])
 
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     QFile styles(":/styles/frmmaindefault.qss");
-#elif defined(Q_OS_MAC)
+#elif defined(Q_OS_MACOS)
     QFile styles(":/styles/frmmainmacos.qss");
 #else
     QFile styles(":/styles/frmmaindefault.qss");

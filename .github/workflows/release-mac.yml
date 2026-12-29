@@ -6,7 +6,7 @@ on:
       branch_name:
         description: 'Branch to run on'
         required: true
-        default: 'master'
+        default: 'qt6-modernization'
         type: string
 
 jobs:
@@ -16,14 +16,10 @@ jobs:
       matrix:
         include:
           - arch: x64
-            runner: macos-15-intel
             build_dir: build
-            macho_arch: x86_64
           - arch: arm64
-            runner: macos-15
             build_dir: build-arm64
-            macho_arch: arm64
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
 
     steps:
     - uses: actions/checkout@v4
@@ -39,7 +35,7 @@ jobs:
         modules: 'qt5compat qtmultimedia qtserialport qtwebsockets'
         cache: true
 
-    - run: brew install ninja
+    - run: command -v ninja || brew install ninja
 
     - name: Configure
       run: |
@@ -49,45 +45,16 @@ jobs:
       run: |
         cmake --build --preset osx-${{ matrix.arch }}-release --parallel 4
 
-    - name: Install
-      run: |
-        cmake --install ${{github.workspace}}/${{ matrix.build_dir }} --config Release
+    - name: Package and verify
+      run: bash deploy/mac/package.sh ${{ matrix.arch }}
 
     - name: Read build identity
       id: package
-      run: |
-        echo "version=$(cat ${{ matrix.build_dir }}/package-version.txt)" >> "$GITHUB_OUTPUT"
-        echo "label=$(cat ${{ matrix.build_dir }}/build-label.txt)" >> "$GITHUB_OUTPUT"
-
-    - name: Create bundle
-      run: |
-        macdeployqt ${{github.workspace}}/${{ matrix.build_dir }}/Candle/Candle.app
-
-    - name: Verify bundle architecture and sign
-      run: |
-        bundle="${{github.workspace}}/${{ matrix.build_dir }}/Candle/Candle.app"
-        lipo "$bundle/Contents/MacOS/candle" -verify_arch "${{ matrix.macho_arch }}"
-        while IFS= read -r -d '' binary; do
-          if file "$binary" | grep -q 'Mach-O'; then
-            lipo "$binary" -verify_arch "${{ matrix.macho_arch }}" || {
-              echo "Unexpected architecture: $binary" >&2
-              exit 1
-            }
-            if [[ "$binary" != "$bundle/Contents/MacOS/candle" ]]; then
-              codesign --force --sign - "$binary"
-            fi
-          fi
-        done < <(find "$bundle" -type f -print0)
-        codesign --force --deep --sign - "$bundle"
-        codesign --verify --deep --strict "$bundle"
-
-    - name: Create image
-      run: |
-        ln -s /Applications ${{github.workspace}}/${{ matrix.build_dir }}/Candle/Applications
-        hdiutil create -volname "Candle Installer" -srcfolder ${{github.workspace}}/${{ matrix.build_dir }}/Candle -ov -format UDZO candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}.dmg
+      run: echo "label=$(cat ${{ matrix.build_dir }}/build-label.txt)" >> "$GITHUB_OUTPUT"
 
     - name: Upload image
       uses: actions/upload-artifact@v4
       with:
         name: candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}
+        if-no-files-found: error
         path: candle-${{steps.package.outputs.label}}-macos-${{ matrix.arch }}.dmg
