@@ -428,6 +428,7 @@ private:
 
     // Connections
     Connection *m_currentConnection;
+    quint64 m_connectionGeneration = 0;
     QTcpServer *m_automationServer;
     int m_automationPort;
     QString m_automationInstanceId;
@@ -571,6 +572,7 @@ private:
     bool automationReadOnlyCommand(const QString &command) const;
     SendCommandResult sendCommand(QString command, int tableIndex = -1, bool showInConsole = true, bool wait = false);
     void sendCommands(QString commands, int tableIndex = -1);
+    bool programFitsBuffer(int firstRow);
     void sendNextFileCommands();
     QString evaluateCommand(QString command);
 
