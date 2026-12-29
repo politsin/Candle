@@ -111,7 +111,7 @@ def check(executable, server, directory, connection):
         return json.loads(call(name, **arguments)["content"][0]["text"])
 
     program = directory / "active.nc"
-    program.write_text("G21\nG90\nG1 X10 F100\n" + "G1 X11 F100\n" * 20 + "M30\n")
+    program.write_text(";" + "a" * 150 + "\nG21\nG90\nG1 X10 F100\n" + "G1 X11 F100\n" * 20 + "M30\n")
     other = directory / "replacement.nc"
     other.write_text("G21\nG1 X99 F100\nM30\n")
     process = subprocess.Popen([
@@ -164,6 +164,11 @@ def check(executable, server, directory, connection):
         offsets = tool_data("grbl_query", command="$#")
         assert any("G54" in line for line in offsets)
         assert not any("PRB:" in line for line in offsets)
+        oversized = directory / "oversized.nc"
+        oversized.write_text("G1 X99 F100\nG1 X1 " + "0" * 130 + "\n")
+        assert not call("file_load", path=str(oversized))["isError"]
+        assert call("job_control", action="start")["isError"]
+        assert tool_data("machine_state")["sender"] == "Stopped"
         assert not call("file_load", path=str(program))["isError"]
         def profile_enabled():
             profile = tool_data("ui_tree", root="cboDeviceProfile")

@@ -583,6 +583,7 @@ private:
     bool automationReadOnlyCommand(const QString &command) const;
     SendCommandResult sendCommand(QString command, int tableIndex = -1, bool showInConsole = true, bool wait = false);
     void sendCommands(QString commands, int tableIndex = -1);
+    bool programFitsBuffer(int firstRow);
     void sendNextFileCommands();
     QString evaluateCommand(QString command);
 

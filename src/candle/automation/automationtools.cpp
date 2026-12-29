@@ -839,6 +839,11 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
         }
 
         button->click();
+        if (action == "start" && m_main->m_senderState == frmMain::SenderStopped
+                && !m_main->m_automationLastError.isEmpty()) {
+            done(textContent(m_main->m_automationLastError), true);
+            return;
+        }
         done(textContent(QString("%1 command %2.").arg(action,
             action == "start" ? "transfer started" : "sent")), false);
         return;

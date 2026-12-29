@@ -3,6 +3,7 @@
 
 #include "automation/automationserver.h"
 #include <QFileDialog>
+#include <QStatusBar>
 #include <QSaveFile>
 #include <algorithm>
 #include <functional>
@@ -1281,11 +1282,33 @@ void frmMain::on_cmdFileOpen_clicked()
     }
 }
 
+bool frmMain::programFitsBuffer(int firstRow)
+{
+    const auto &items = m_currentModel->data();
+    for (int row = firstRow; row < items.size() - 1; ++row) {
+        const auto &item = items.at(row);
+        // Keep the common case lazy even for multi-million-line programs.
+        const auto size = item.command.isNull() ? item.srcLength : item.command.size();
+        if (size < BUFFERLENGTH) continue;
+        const auto command = m_currentModel->commandAt(row);
+        if (command.size() < BUFFERLENGTH || GcodePreprocessorUtils::removeComment(command).isEmpty())
+            continue;
+        m_automationLastError = tr("Line %1 exceeds the %2-byte command limit.")
+            .arg(row + 1).arg(BUFFERLENGTH - 1);
+        ui->txtConsole->appendPlainText(m_automationLastError);
+        statusBar()->showMessage(m_automationLastError, 10000);
+        return false;
+    }
+    return true;
+}
+
 void frmMain::on_cmdFileSend_clicked()
 {
     if (m_programLoading || m_senderState != SenderStopped || m_sdRun || m_currentModel->rowCount() <= 1)
         return;
 
+    m_automationLastError.clear();
+    if (!programFitsBuffer(0)) return;
     on_cmdFileReset_clicked();
 
     m_startTime.start();
@@ -3852,6 +3875,7 @@ void frmMain::on_cmdFileSendFromLine_clicked()
 
     //Line to start from
     int commandIndex = ui->tblProgram->currentIndex().row();
+    if (commandIndex < 0 || !programFitsBuffer(commandIndex)) return;
 
     // Set parser state
     if (m_settings->autoLine()) {
@@ -5756,6 +5780,8 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
             return automationError("A job or program load is already active.");
         if (m_heightMapMode || m_programModel.rowCount() <= 1) return automationError("Load a normal G-code file before starting");
         on_cmdFileSend_clicked();
+        if (m_senderState == SenderStopped && !m_automationLastError.isEmpty())
+            return automationError(m_automationLastError);
         return automationStatus();
     }
     if (path == "/api/v1/file/abort") {
@@ -5783,6 +5809,8 @@ QJsonObject frmMain::handleAutomationRequest(const QString &method, const QStrin
         }
         if (m_probeModel.rowCount() <= 1) return automationError("Configure a heightmap grid before starting probe");
         on_cmdFileSend_clicked();
+        if (m_senderState == SenderStopped && !m_automationLastError.isEmpty())
+            return automationError(m_automationLastError);
         return automationStatus();
     }
     return automationError("Unknown API endpoint");
@@ -5931,8 +5959,7 @@ void frmMain::sendNextFileCommands() {
     auto command = m_currentModel->commandAt(m_fileCommandIndex);
     static QRegularExpression M230("(M0*2|M30|M0*6)(?!\\d)");
 
-    while ((bufferLength() + command.length() + 1) <= BUFFERLENGTH
-        && m_fileCommandIndex < m_currentModel->rowCount() - 1
+    while (m_fileCommandIndex < m_currentModel->rowCount() - 1
         && !(!m_commands.isEmpty() && GcodePreprocessorUtils::removeComment(m_commands.last().command).contains(M230))
         )
     {
@@ -5947,6 +5974,7 @@ void frmMain::sendNextFileCommands() {
             continue;
         }
 
+        if (bufferLength() + command.size() + 1 > BUFFERLENGTH) break;
         m_currentModel->setData(m_currentModel->index(m_fileCommandIndex, 2), GCodeItem::Sent);
         sendCommand(command, m_fileCommandIndex, m_settings->showProgramCommands());
         m_fileCommandIndex++;
