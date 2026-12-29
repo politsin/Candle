@@ -1,6 +1,7 @@
 // This file is a part of "Candle" application.
 // Copyright 2015-2021 Hayrullin Denis Ravilevich
 
+#include "resourcepath.h"
 #include <QDesktopServices>
 #include <QFile>
 #include "frmabout.h"
@@ -19,7 +20,7 @@ frmAbout::frmAbout(QWidget *parent) :
         .arg(BUILD_NUMBER)
     );
 
-    QFile file(qApp->applicationDirPath() + "/LICENSE");
+    QFile file(candleResourcePath() + "/LICENSE");
 
     if (file.open(QIODevice::ReadOnly)) {
         ui->txtLicense->setPlainText(file.readAll());

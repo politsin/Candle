@@ -102,8 +102,23 @@ with the local HTTP API and MCP. The console starts disconnected by default.
 
 On Linux, set `CMAKE_PREFIX_PATH` to the Qt SDK and use `linux-x64-release`
 as the configure and build preset, then run `cmake --install build`.
-On macOS, use `osx-arm64-release` or `osx-x64-release`, then run
-`macdeployqt` on the installed Candle.app.
+### macOS 14.4 or later
+
+Use Xcode, CMake, Ninja, Python 3 and the universal Qt 6.12.1 macOS SDK
+with Qt5Compat, Multimedia, SerialPort, WebSockets, SVG and Tools.
+Set `CMAKE_PREFIX_PATH` to the SDK and add its `bin` directory to `PATH`.
+
+```sh
+arch=arm64  # use x64 for Intel
+cmake --preset "osx-$arch-release"
+cmake --build --preset "osx-$arch-release" --parallel 4
+bash deploy/mac/package.sh "$arch"
+```
+
+The script generates a locally signed DMG and runs simulator checks when
+the target matches the host CPU. Open the image and drag Candle to Applications.
+For a disconnected start, run `/Applications/Candle.app/Contents/MacOS/Candle --no-connect`.
+The camera preview runs only while its panel is visible.
 
 Before creating new issue
 ------

@@ -711,6 +711,13 @@ void AutomationTools::call(const QString &tool, const QJsonObject &args, ResultC
             return;
         }
 
+        for (const QString &command : commands) {
+            if (command.trimmed().isEmpty() || command.size() >= frmMain::BUFFERLENGTH
+                    || command.contains('\r') || command.contains('\n')) {
+                done(textContent("Each command must be a single line that fits the controller buffer."), true);
+                return;
+            }
+        }
         runGcode(commands, args.value("waitMs").toInt(1500), done);
         return;
     }

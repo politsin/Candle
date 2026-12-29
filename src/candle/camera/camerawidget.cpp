@@ -1,6 +1,10 @@
 #include "camerawidget.h"
 
 #include <QCamera>
+#ifdef Q_OS_MACOS
+#include <QCoreApplication>
+#include <QPermissions>
+#endif
 #include <QCameraDevice>
 #include <QCheckBox>
 #include <QComboBox>
@@ -65,10 +69,37 @@ void CameraWidget::refreshDevices() {
     selectDevice(index);
 }
 
+void CameraWidget::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    refreshDevices();
+}
+
+void CameraWidget::hideEvent(QHideEvent *event) {
+    stopCamera();
+    QWidget::hideEvent(event);
+}
+
 void CameraWidget::selectDevice(const int index) {
+    if (!isVisible() || index < 0) { stopCamera(); return; }
+#ifdef Q_OS_MACOS
+    const QCameraPermission permission;
+    if (qApp->checkPermission(permission) == Qt::PermissionStatus::Undetermined) {
+        qApp->requestPermission(permission, this, [this](const QPermission &result) {
+            if (result.status() == Qt::PermissionStatus::Granted && isVisible())
+                refreshDevices();
+        });
+        return;
+    }
+    if (qApp->checkPermission(permission) != Qt::PermissionStatus::Granted) return;
+#endif
     const auto devices = QMediaDevices::videoInputs();
-    if (index < 0 || index >= devices.size()) { stopCamera(); return; }
-    startCamera(devices.at(index));
+    for (const auto &device : devices) {
+        if (device.id() == currentDeviceId()) {
+            startCamera(device);
+            return;
+        }
+    }
+    stopCamera();
 }
 
 void CameraWidget::startCamera(const QCameraDevice &device) {
@@ -102,7 +133,7 @@ void CameraWidget::paintEvent(QPaintEvent *event) {
     const QRect area = contentsRect().adjusted(4, 40, -4, -4);
     p.fillRect(area, Qt::black);
     if (!m_frame.isNull()) {
-        const QImage image = m_mirror->isChecked() ? m_frame.mirrored(true, false) : m_frame;
+        const QImage image = m_mirror->isChecked() ? m_frame.flipped(Qt::Horizontal) : m_frame;
         const QPixmap pixmap = QPixmap::fromImage(image).scaled(area.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         p.drawPixmap(area.x() + (area.width() - pixmap.width()) / 2, area.y() + (area.height() - pixmap.height()) / 2, pixmap);
     } else {

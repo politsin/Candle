@@ -1,6 +1,7 @@
 // This file is a part of "Candle" application.
 // Copyright 2015-2021 Hayrullin Denis Ravilevich
 
+#include "resourcepath.h"
 #include "frmsettings.h"
 #include "ui_frmsettings.h"
 #include <QtSerialPort/QSerialPort>
@@ -117,7 +118,7 @@ frmSettings::frmSettings(QWidget *parent) :
     searchPorts();
 
     // Languages
-    QDir d(qApp->applicationDirPath() + "/translations");
+    QDir d(candleResourcePath() + "/translations");
     QStringList fl = QStringList() << "candle_*.qm";
     QStringList tl = d.entryList(fl, QDir::Files);
     QRegularExpression fx("_([^\\.]+)");

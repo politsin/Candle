@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>candle</string>
+    <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
     <key>CFBundleIdentifier</key>
     <string>denvi.candle</string>
     <key>CFBundleName</key>
@@ -15,6 +17,6 @@
     <key>CFBundleIconFile</key>
     <string>candle.icns</string>
     <key>NSCameraUsageDescription</key>
-    <string>This app needs to access your camera to capture video when using "Camera" plugin.</string>
+    <string>Candle uses your camera for live video when you open the Camera panel.</string>
 </dict>
 </plist>
